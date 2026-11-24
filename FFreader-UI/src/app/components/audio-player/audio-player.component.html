@@ -1,0 +1,192 @@
+@if (player.session(); as session) {
+  <section class="player" [attr.aria-label]="i18n.t('player.region')">
+    <div class="player__seek">
+      <span class="player__time" aria-hidden="true">{{ clock(displayTime()) }}</span>
+      <mat-slider class="player__slider" [min]="0" [max]="player.duration() || 1" [step]="1"
+                  [disabled]="!player.duration()">
+        <input matSliderThumb
+               [value]="displayTime()"
+               [attr.aria-label]="i18n.t('player.seek')"
+               [attr.aria-valuetext]="seekValueText()"
+               (input)="onScrub($event)"
+               (change)="onSeek($event)">
+      </mat-slider>
+      <span class="player__time" aria-hidden="true">−{{ clock(remaining()) }}</span>
+    </div>
+
+    <div class="player__main">
+      <div class="player__info">
+        <span class="player__art" aria-hidden="true">
+          @if (player.buffering() && player.playing()) {
+            <mat-spinner diameter="22" strokeWidth="3" />
+          } @else {
+            <mat-icon>{{ player.playing() ? 'graphic_eq' : 'headphones' }}</mat-icon>
+          }
+        </span>
+        <div class="player__titles">
+          <p class="player__title" [title]="session.storyTitle">{{ session.storyTitle }}</p>
+          <p class="player__subtitle">
+            @if (noticeText(); as notice) {
+              <span class="player__notice" role="status">{{ notice }}</span>
+            } @else {
+              <span>{{ subtitle() }}</span>
+              <span class="player__edition">· {{ session.editionLabel }}</span>
+            }
+          </p>
+        </div>
+      </div>
+
+      <div class="player__controls">
+        <button matIconButton type="button" class="hide-xs"
+                [disabled]="!player.hasPrevious()"
+                [matTooltip]="i18n.t('player.previous')" [attr.aria-label]="i18n.t('player.previous')"
+                aria-keyshortcuts="P"
+                (click)="player.previous()">
+          <mat-icon aria-hidden="true">skip_previous</mat-icon>
+        </button>
+        <button matIconButton type="button"
+                [matTooltip]="i18n.t('player.back')" [attr.aria-label]="i18n.t('player.back')"
+                aria-keyshortcuts="J ArrowLeft"
+                (click)="player.skipBack()">
+          <mat-icon aria-hidden="true">replay_10</mat-icon>
+        </button>
+        <button matFab type="button" class="player__play"
+                [attr.aria-label]="playLabel()" [matTooltip]="playLabel()"
+                aria-keyshortcuts="Space K"
+                (click)="player.toggle()">
+          <mat-icon aria-hidden="true">{{ player.playing() ? 'pause' : 'play_arrow' }}</mat-icon>
+        </button>
+        <button matIconButton type="button"
+                [matTooltip]="i18n.t('player.forward')" [attr.aria-label]="i18n.t('player.forward')"
+                aria-keyshortcuts="L ArrowRight"
+                (click)="player.skipForward()">
+          <mat-icon aria-hidden="true">forward_30</mat-icon>
+        </button>
+        <button matIconButton type="button" class="hide-xs"
+                [disabled]="!player.hasNext()"
+                [matTooltip]="i18n.t('player.next')" [attr.aria-label]="i18n.t('player.next')"
+                aria-keyshortcuts="N"
+                (click)="player.next()">
+          <mat-icon aria-hidden="true">skip_next</mat-icon>
+        </button>
+      </div>
+
+      <div class="player__extras">
+        <button matButton type="button" class="player__rate"
+                [matMenuTriggerFor]="rateMenu"
+                [matTooltip]="i18n.t('player.speed')"
+                [attr.aria-label]="i18n.t('player.speedLabel', { rate: rateLabel() })">
+          {{ rateLabel() }}
+        </button>
+
+        <button matIconButton type="button"
+                [class.is-active]="!!player.sleepTimer()"
+                [matMenuTriggerFor]="sleepMenu"
+                [matTooltip]="sleepLabel()" [attr.aria-label]="sleepLabel()">
+          <mat-icon aria-hidden="true">{{ player.sleepTimer() ? 'bedtime' : 'bedtime_off' }}</mat-icon>
+        </button>
+        @if (player.sleepTimer()?.kind === 'minutes') {
+          <span class="player__sleep-left hide-xs" aria-hidden="true">{{ clock(player.sleepRemaining()) }}</span>
+        }
+
+        <button matIconButton type="button"
+                [matMenuTriggerFor]="chaptersMenu"
+                [matTooltip]="i18n.t('player.chapters')" [attr.aria-label]="i18n.t('player.chapters')">
+          <mat-icon aria-hidden="true">format_list_numbered</mat-icon>
+        </button>
+
+        <div class="player__volume hide-sm">
+          <button matIconButton type="button"
+                  [matTooltip]="i18n.t(player.muted() ? 'player.unmute' : 'player.mute')"
+                  [attr.aria-label]="i18n.t(player.muted() ? 'player.unmute' : 'player.mute')"
+                  aria-keyshortcuts="M"
+                  (click)="player.toggleMute()">
+            <mat-icon aria-hidden="true">{{ volumeIcon() }}</mat-icon>
+          </button>
+          <mat-slider class="player__volume-slider" [min]="0" [max]="1" [step]="0.05">
+            <input matSliderThumb [value]="player.muted() ? 0 : player.volume()"
+                   [attr.aria-label]="i18n.t('player.volume')"
+                   (input)="onVolume($event)">
+          </mat-slider>
+        </div>
+
+        <button matIconButton type="button"
+                [matTooltip]="i18n.t('player.close')" [attr.aria-label]="i18n.t('player.close')"
+                (click)="player.close()">
+          <mat-icon aria-hidden="true">close</mat-icon>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <mat-menu #rateMenu="matMenu" class="player-menu" yPosition="above">
+    @for (rate of rates; track rate) {
+      <button mat-menu-item type="button" role="menuitemradio"
+              [attr.aria-checked]="player.rate() === rate"
+              (click)="player.setRate(rate)">
+        <mat-icon aria-hidden="true">{{ player.rate() === rate ? 'check' : '' }}</mat-icon>
+        <span>{{ formatRate(rate) }}{{ rate === 1 ? ' · ' + i18n.t('player.normalSpeed') : '' }}</span>
+      </button>
+    }
+    <mat-divider />
+    <p class="menu-hint">{{ i18n.t('player.speedHint') }}</p>
+  </mat-menu>
+
+  <mat-menu #sleepMenu="matMenu" class="player-menu" yPosition="above">
+    <button mat-menu-item type="button" role="menuitemradio"
+            [attr.aria-checked]="!player.sleepTimer()"
+            (click)="player.setSleepTimer(null)">
+      <mat-icon aria-hidden="true">{{ !player.sleepTimer() ? 'check' : '' }}</mat-icon>
+      <span>{{ i18n.t('player.sleepOff') }}</span>
+    </button>
+    @for (minutes of sleepMinutes; track minutes) {
+      <button mat-menu-item type="button" role="menuitemradio"
+              [attr.aria-checked]="player.sleepTimer()?.kind === 'minutes' && $any(player.sleepTimer()).minutes === minutes"
+              (click)="player.setSleepTimer(minutes)">
+        <mat-icon aria-hidden="true">
+          {{ player.sleepTimer()?.kind === 'minutes' && $any(player.sleepTimer()).minutes === minutes ? 'check' : '' }}
+        </mat-icon>
+        <span>{{ i18n.t('time.minutes', { count: minutes }) }}</span>
+      </button>
+    }
+    <button mat-menu-item type="button" role="menuitemradio"
+            [attr.aria-checked]="player.sleepTimer()?.kind === 'chapter'"
+            (click)="player.setSleepTimer('chapter')">
+      <mat-icon aria-hidden="true">{{ player.sleepTimer()?.kind === 'chapter' ? 'check' : '' }}</mat-icon>
+      <span>{{ i18n.t('player.sleepEndOfChapter') }}</span>
+    </button>
+  </mat-menu>
+
+  <mat-menu #chaptersMenu="matMenu" class="player-menu player-menu--chapters" yPosition="above">
+    <p class="menu-hint">
+      {{ i18n.t('player.bookLeft', { time: length(player.bookRemaining()), percent: (player.bookProgress() * 100).toFixed(0) }) }}
+    </p>
+    <mat-divider />
+    @for (chapter of session.chapters; track chapter.number; let i = $index) {
+      <div class="chapter-row" [class.is-current]="i === player.chapterIndex()">
+        <button mat-menu-item type="button" class="chapter-row__play"
+                [attr.aria-current]="i === player.chapterIndex() ? 'true' : null"
+                (click)="player.playChapter(i)">
+          <mat-icon aria-hidden="true">{{ i === player.chapterIndex() ? 'graphic_eq' : 'play_arrow' }}</mat-icon>
+          <span class="chapter-row__title">{{ chapter.title }}</span>
+          <span class="chapter-row__length">{{ clock(chapter.durationSeconds) }}</span>
+        </button>
+        <a matIconButton class="chapter-row__download" [href]="player.chapterDownloadUrl(chapter)" download
+           [attr.aria-label]="i18n.t('player.downloadChapter', { title: chapter.title })"
+           [matTooltip]="i18n.t('player.downloadChapterShort')">
+          <mat-icon aria-hidden="true">download</mat-icon>
+        </a>
+      </div>
+    }
+    @if (session.audiobook.generatedChaptersCount < session.audiobook.totalChapters) {
+      <p class="menu-hint">
+        {{ i18n.t('player.moreComing', { count: session.audiobook.totalChapters - session.chapters.length }) }}
+      </p>
+    }
+    <mat-divider />
+    <a mat-menu-item [href]="player.downloadAllUrl()" download>
+      <mat-icon aria-hidden="true">folder_zip</mat-icon>
+      <span>{{ i18n.t('player.downloadAll') }}</span>
+    </a>
+  </mat-menu>
+}

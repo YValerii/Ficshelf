@@ -2,6 +2,8 @@ package com.ffreader.api.dto;
 
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
+import com.ffreader.api.domain.FanficTranslation;
+import com.ffreader.api.domain.TranslationStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -42,24 +44,55 @@ class ResponseMappingTest {
         fanfic.setStatus(FanficStatus.FAILED);
         fanfic.setErrorMessage("error");
         fanfic.setUpdatedAt(updated);
+        fanfic.setRemoteChaptersCount(7);
+        fanfic.setLastCheckedAt(updated);
+        fanfic.setUpdateCheckError("blocked");
 
         assertThat(FanficResponse.from(fanfic)).isEqualTo(new FanficResponse(
                 id, "url", "123", "title", "description", "T", "English", "Romance", "A., B.",
                 5, 4, 1000, 1, 2, 3, published, FanficStatus.FAILED, "error", false,
-                fanfic.getCreatedAt(), updated));
+                fanfic.getCreatedAt(), updated, 7, 2, 3, updated, "blocked", false, List.of(), List.of()));
     }
 
+    @Test
+    void countsNoNewChaptersBeforeTheFirstCheck() {
+        Fanfic fanfic = new Fanfic();
+        fanfic.setChaptersCount(5);
+        fanfic.setLoadedChaptersCount(5);
+
+        FanficResponse response = FanficResponse.from(fanfic);
+
+        assertThat(response.newChaptersCount()).isZero();
+        assertThat(response.missingChaptersCount()).isZero();
+    }
+
+    @Test
+    void marksAFinishedTranslationThatLacksNewChaptersAsOutdated() {
+        FanficTranslation translation = new FanficTranslation(UUID.randomUUID(), "uk");
+        translation.setStatus(TranslationStatus.TRANSLATED);
+        translation.setTranslatedChaptersCount(3);
+        translation.setPdfPath("uk.pdf");
+
+        TranslationResponse response = TranslationResponse.from(translation, 5);
+
+        assertThat(response.outdated()).isTrue();
+        assertThat(response.downloadReady()).isTrue();
+        assertThat(response.totalChapters()).isEqualTo(5);
+        assertThat(TranslationResponse.from(translation, 3).outdated()).isFalse();
+    }
+
+    /** PENDING and PARSING with a PDF happen while missing chapters load: the old PDF is still good. */
     @ParameterizedTest
     @CsvSource({
-            "PENDING, true, false",
-            "PARSING, true, false",
+            "PENDING, true, true",
+            "PARSING, true, true",
             "FAILED, true, false",
             "PARSED, true, true",
             "PARSED_PARTIALLY, true, true",
             "PARSED, false, false",
             "PARSED_PARTIALLY, false, false"
     })
-    void downloadIsReadyOnlyForParsedStoriesWithAPdf(FanficStatus status, boolean hasPdf, boolean expected) {
+    void downloadIsReadyWheneverAPdfExistsForAStoryThatDidNotFail(FanficStatus status, boolean hasPdf, boolean expected) {
         Fanfic fanfic = new Fanfic();
         fanfic.setStatus(status);
         fanfic.setPdfPath(hasPdf ? "story.pdf" : null);

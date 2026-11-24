@@ -42,6 +42,6 @@ class AsyncConfigTest {
 
     private static ThreadPoolTaskExecutor executor(FfreaderProperties.Scraper scraper) {
         return (ThreadPoolTaskExecutor) new AsyncConfig()
-                .fanficTaskExecutor(new FfreaderProperties(scraper, null, null));
+                .fanficTaskExecutor(new FfreaderProperties(scraper, null, null, null, null));
     }
 }

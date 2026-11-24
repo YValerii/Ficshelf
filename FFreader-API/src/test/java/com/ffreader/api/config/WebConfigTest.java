@@ -45,7 +45,7 @@ class WebConfigTest {
 
     private static CorsConfiguration corsFor(FfreaderProperties.Cors cors) {
         InspectableRegistry registry = new InspectableRegistry();
-        new WebConfig(new FfreaderProperties(null, cors, null)).addCorsMappings(registry);
+        new WebConfig(new FfreaderProperties(null, cors, null, null, null)).addCorsMappings(registry);
         return registry.apiConfiguration();
     }
 }

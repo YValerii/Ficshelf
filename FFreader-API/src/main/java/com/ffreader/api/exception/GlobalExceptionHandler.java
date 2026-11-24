@@ -40,6 +40,41 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return build(HttpStatus.CONFLICT, new HttpHeaders(), ex.getMessage());
     }
 
+    @ExceptionHandler(TranslationNotFoundException.class)
+    public ResponseEntity<Object> handleTranslationNotFound(TranslationNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, new HttpHeaders(), ex.getMessage());
+    }
+
+    @ExceptionHandler(NothingToTranslateException.class)
+    public ResponseEntity<Object> handleNothingToTranslate(NothingToTranslateException ex) {
+        return build(HttpStatus.CONFLICT, new HttpHeaders(), ex.getMessage());
+    }
+
+    @ExceptionHandler(UnsupportedLanguageException.class)
+    public ResponseEntity<Object> handleUnsupportedLanguage(UnsupportedLanguageException ex) {
+        return build(HttpStatus.BAD_REQUEST, new HttpHeaders(), ex.getMessage());
+    }
+
+    @ExceptionHandler(AudiobookNotFoundException.class)
+    public ResponseEntity<Object> handleAudiobookNotFound(AudiobookNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, new HttpHeaders(), ex.getMessage());
+    }
+
+    @ExceptionHandler(AudioNotReadyException.class)
+    public ResponseEntity<Object> handleAudioNotReady(AudioNotReadyException ex) {
+        return build(HttpStatus.CONFLICT, new HttpHeaders(), ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidAudioRequestException.class)
+    public ResponseEntity<Object> handleInvalidAudioRequest(InvalidAudioRequestException ex) {
+        return build(HttpStatus.BAD_REQUEST, new HttpHeaders(), ex.getMessage());
+    }
+
+    @ExceptionHandler(SpeechServiceUnavailableException.class)
+    public ResponseEntity<Object> handleSpeechServiceUnavailable(SpeechServiceUnavailableException ex) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, new HttpHeaders(), ex.getMessage());
+    }
+
     @ExceptionHandler(InvalidFanficUrlException.class)
     public ResponseEntity<Object> handleInvalidUrl(InvalidFanficUrlException ex) {
         return build(HttpStatus.BAD_REQUEST, new HttpHeaders(), ex.getMessage());

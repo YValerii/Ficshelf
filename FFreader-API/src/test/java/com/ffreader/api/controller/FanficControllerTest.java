@@ -8,7 +8,14 @@ import com.ffreader.api.exception.FanficNotFoundException;
 import com.ffreader.api.exception.FanficScrapeException;
 import com.ffreader.api.exception.GlobalExceptionHandler;
 import com.ffreader.api.exception.PdfNotReadyException;
+import com.ffreader.api.domain.FanficTranslation;
+import com.ffreader.api.domain.TranslationStatus;
+import com.ffreader.api.dto.FanficResponseMapper;
+import com.ffreader.api.repository.AudiobookRepository;
+import com.ffreader.api.repository.TranslationRepository;
 import com.ffreader.api.service.FanficService;
+import com.ffreader.api.service.JobRegistry;
+import com.ffreader.api.service.UpdateCheckService;
 import com.ffreader.api.service.scraper.FanficUrl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,13 +33,17 @@ import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.zip.ZipInputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -42,6 +53,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -49,6 +61,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Exercises routing, validation, JSON and error mapping without a Spring context or a database. */
@@ -59,12 +72,16 @@ class FanficControllerTest {
     private static final String VALID_URL = "https://www.fanfiction.net/s/123/1/Story";
 
     @Mock FanficService fanficService;
+    @Mock UpdateCheckService updateCheckService;
+    @Mock TranslationRepository translationRepository;
+    @Mock AudiobookRepository audiobookRepository;
 
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new FanficController(fanficService))
+        mvc = MockMvcBuilders.standaloneSetup(new FanficController(
+                        fanficService, updateCheckService, new FanficResponseMapper(translationRepository, audiobookRepository, new JobRegistry())))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();
@@ -137,6 +154,102 @@ class FanficControllerTest {
         mvc.perform(get("/api/fanfics/{id}", ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PARSING"));
+    }
+
+    @Test
+    void listIncludesEachStorysTranslations() throws Exception {
+        Fanfic fanfic = fanfic(FanficStatus.PARSED);
+        fanfic.setLoadedChaptersCount(4);
+        FanficTranslation uk = new FanficTranslation(ID, "uk");
+        uk.setStatus(TranslationStatus.TRANSLATED);
+        uk.setTranslatedChaptersCount(3);
+        uk.setPdfPath("uk.pdf");
+        when(fanficService.list(any())).thenReturn(new PageImpl<>(List.of(fanfic), PageRequest.of(0, 10), 1));
+        when(translationRepository.findByFanficIdIn(List.of(ID))).thenReturn(List.of(uk));
+
+        mvc.perform(get("/api/fanfics"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].translations[0].language").value("uk"))
+                .andExpect(jsonPath("$.content[0].translations[0].translatedChaptersCount").value(3))
+                .andExpect(jsonPath("$.content[0].translations[0].totalChapters").value(4))
+                .andExpect(jsonPath("$.content[0].translations[0].downloadReady").value(true))
+                .andExpect(jsonPath("$.content[0].translations[0].outdated").value(true));
+    }
+
+    @Test
+    void updateQueuesTheMissingChapters() throws Exception {
+        when(fanficService.loadMissing(ID)).thenReturn(fanfic(FanficStatus.PENDING));
+
+        mvc.perform(post("/api/fanfics/{id}/update", ID))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+    }
+
+    @Test
+    void reloadQueuesTheWholeStory() throws Exception {
+        when(fanficService.reload(ID)).thenReturn(fanfic(FanficStatus.PENDING));
+
+        mvc.perform(post("/api/fanfics/{id}/reload", ID)).andExpect(status().isAccepted());
+
+        verify(fanficService).reload(ID);
+    }
+
+    @Test
+    void reloadMapsABusyStoryTo409() throws Exception {
+        when(fanficService.reload(ID)).thenThrow(new FanficBusyException(ID));
+
+        mvc.perform(post("/api/fanfics/{id}/reload", ID)).andExpect(status().isConflict());
+    }
+
+    @Test
+    void checkForUpdatesReportsNewChapters() throws Exception {
+        Fanfic fanfic = fanfic(FanficStatus.PARSED);
+        fanfic.setChaptersCount(3);
+        fanfic.setLoadedChaptersCount(3);
+        fanfic.setRemoteChaptersCount(5);
+        when(updateCheckService.requestCheck(ID)).thenReturn(fanfic);
+
+        mvc.perform(post("/api/fanfics/{id}/check-updates", ID))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.newChaptersCount").value(2))
+                .andExpect(jsonPath("$.missingChaptersCount").value(2));
+    }
+
+    @Test
+    void checkAllForUpdatesRunsInTheBackground() throws Exception {
+        mvc.perform(post("/api/fanfics/check-updates")).andExpect(status().isAccepted());
+
+        verify(updateCheckService).requestCheckAll();
+    }
+
+    @Test
+    void downloadAllZipsEveryPdf(@TempDir Path dir) throws Exception {
+        Path original = Files.writeString(dir.resolve("a.pdf"), "original");
+        Path translated = Files.writeString(dir.resolve("b.pdf"), "translated");
+        Fanfic fanfic = fanfic(FanficStatus.PARSED);
+        fanfic.setTitle("For Her");
+        when(fanficService.get(ID)).thenReturn(fanfic);
+        when(fanficService.downloadableFiles(ID)).thenReturn(List.of(
+                new FanficService.DownloadableFile("For Her.pdf", original),
+                new FanficService.DownloadableFile("For Her [uk].pdf", translated)));
+
+        MvcResult started = mvc.perform(get("/api/fanfics/{id}/download/all", ID))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        MvcResult result = mvc.perform(asyncDispatch(started))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "application/zip"))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, containsString("For Her.zip")))
+                .andReturn();
+
+        List<String> names = new ArrayList<>();
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(
+                result.getResponse().getContentAsByteArray()))) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                names.add(entry.getName());
+            }
+        }
+        assertThat(names).containsExactly("For Her.pdf", "For Her [uk].pdf");
     }
 
     @Test

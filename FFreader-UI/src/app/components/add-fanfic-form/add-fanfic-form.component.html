@@ -1,13 +1,13 @@
 <form class="add-form" [formGroup]="form" (ngSubmit)="submit()" novalidate>
   <mat-form-field appearance="outline" subscriptSizing="dynamic" class="add-form__field">
-    <mat-label>Story link</mat-label>
+    <mat-label>{{ i18n.t('form.label') }}</mat-label>
     <mat-icon matPrefix aria-hidden="true">link</mat-icon>
     <input matInput type="url" formControlName="url" inputmode="url" autocomplete="off"
            placeholder="https://www.fanfiction.net/s/14585136/1/For-Her">
     @if (url.hasError('storyUrl')) {
-      <mat-error>Enter a fanfiction.net story link, like https://www.fanfiction.net/s/14585136</mat-error>
-    } @else if (url.hasError('server')) {
-      <mat-error>{{ serverError() }}</mat-error>
+      <mat-error>{{ i18n.t('form.invalid') }}</mat-error>
+    } @else if (url.hasError('server') && serverError(); as key) {
+      <mat-error>{{ i18n.t(key) }}</mat-error>
     }
   </mat-form-field>
 
@@ -15,10 +15,9 @@
           [disabled]="submitting() || !urlValue().trim()">
     @if (submitting()) {
       <mat-spinner matButtonIcon diameter="18" aria-hidden="true" />
-      Adding…
     } @else {
       <mat-icon aria-hidden="true">add</mat-icon>
-      Add story
     }
+    {{ i18n.t(submitting() ? 'form.submitting' : 'form.submit') }}
   </button>
 </form>

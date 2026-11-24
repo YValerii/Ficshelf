@@ -1,0 +1,100 @@
+<h2 mat-dialog-title>
+  <mat-icon aria-hidden="true">headphones</mat-icon>
+  {{ i18n.t('audio.title') }}
+</h2>
+
+<mat-dialog-content>
+  <p class="story-title">{{ data.fanfic.title || data.fanfic.sourceUrl }}</p>
+
+  @if (loading()) {
+    <div class="state"><mat-spinner diameter="32" /></div>
+  } @else if (failed()) {
+    <p class="state state--error" role="alert">{{ i18n.t('audio.voicesFailed') }}</p>
+  } @else if (editions().length === 0) {
+    <p class="state">{{ i18n.t('audio.nothingToNarrate') }}</p>
+  } @else {
+    <mat-form-field appearance="outline" class="field">
+      <mat-label>{{ i18n.t('audio.edition') }}</mat-label>
+      <mat-select [value]="edition()!.source" (valueChange)="onSource($event)">
+        @for (e of editions(); track e.source) {
+          <mat-option [value]="e.source">
+            {{ e.label }} · {{ i18n.t('card.chapters', { count: e.chapters }) }}
+          </mat-option>
+        }
+      </mat-select>
+    </mat-form-field>
+
+    @if (voices().length === 0) {
+      <p class="state">{{ i18n.t('audio.noVoices') }}</p>
+    } @else {
+      <div class="voice-row">
+        <mat-form-field appearance="outline" class="field">
+          <mat-label>{{ i18n.t('audio.voice') }}</mat-label>
+          <mat-select [value]="voice()!.id" (valueChange)="onVoice($event)">
+            @for (v of voices(); track v.id) {
+              <mat-option [value]="v.id">
+                <span class="voice-option">
+                  <span>{{ voiceLabel(v) }}</span>
+                  <span class="voice-option__meta">
+                    {{ qualityLabel(v) }}
+                    @if (v.isDefault) { · {{ i18n.t('audio.recommended') }} }
+                    @if (!v.installed) {
+                      <mat-icon class="voice-option__icon" aria-hidden="true"
+                                [matTooltip]="i18n.t('audio.notDownloaded')">cloud_download</mat-icon>
+                    }
+                  </span>
+                </span>
+              </mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+
+        <button matIconButton type="button" class="sample"
+                [disabled]="!voice()"
+                [matTooltip]="i18n.t(previewing() ? 'audio.stopSample' : 'audio.playSample')"
+                [attr.aria-label]="i18n.t(previewing() ? 'audio.stopSample' : 'audio.playSample')"
+                (click)="toggleSample()">
+          <mat-icon aria-hidden="true">{{ previewing() ? 'stop_circle' : 'play_circle' }}</mat-icon>
+        </button>
+      </div>
+
+      @if (voice(); as v) {
+        @if (v.speakers.length > 1) {
+          <mat-form-field appearance="outline" class="field">
+            <mat-label>{{ i18n.t('audio.speaker') }}</mat-label>
+            <mat-select [value]="chosenSpeaker()" (valueChange)="onSpeaker($event)">
+              @for (s of v.speakers; track s) {
+                <mat-option [value]="s">{{ s }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        }
+        @if (!v.installed) {
+          <p class="note"><mat-icon aria-hidden="true">cloud_download</mat-icon><span>{{ i18n.t('audio.downloadNote') }}</span></p>
+        }
+      }
+    }
+
+    @if (existingBusy()) {
+      <p class="note note--warn" role="status">
+        <mat-icon aria-hidden="true">hourglass_top</mat-icon><span>{{ i18n.t('audio.busy') }}</span>
+      </p>
+    } @else if (replacesAudio()) {
+      <p class="note note--warn" role="status">
+        <mat-icon aria-hidden="true">warning</mat-icon><span>{{ i18n.t('audio.replaceNote') }}</span>
+      </p>
+    }
+  }
+
+  <p class="note">
+    <mat-icon aria-hidden="true">info</mat-icon>
+    <span>{{ i18n.t('audio.note') }}</span>
+  </p>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button matButton type="button" mat-dialog-close>{{ i18n.t('dialog.cancel') }}</button>
+  <button matButton="filled" type="button" [disabled]="!voice() || !edition() || existingBusy()" (click)="submit()">
+    {{ submitLabel() }}
+  </button>
+</mat-dialog-actions>

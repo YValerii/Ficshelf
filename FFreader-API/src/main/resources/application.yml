@@ -40,6 +40,38 @@ ffreader:
     pdf-dir: /tmp/ffreader/pdfs
   cors:
     allowed-origins: http://localhost:4200
+  updates:
+    # Check loaded stories for new chapters in the background. The UI offers to load them.
+    enabled: true
+    check-interval: PT6H
+    initial-delay: PT5M
+  translation:
+    # libretranslate (free, self-hosted; see docker-compose.yml) or deepl (needs deepl-api-key;
+    # the Free plan covers 500,000 characters a month).
+    provider: libretranslate
+    libretranslate-url: http://localhost:5000
+    libretranslate-api-key:
+    deepl-api-key:
+    # Target languages offered in the UI. With LibreTranslate, keep these in step with LT_LOAD_ONLY.
+    languages: en,uk,pl,de,fr,es,it,pt,cs,nl,tr,ru,ja,ko
+    max-chunk-chars: 3000
+    max-attempts: 5
+    retry-delay-ms: 2000
+    pool-size: 2
+    # Translate new chapters automatically after a story gains them.
+    auto-update: true
+  audio:
+    # The speech service (FFreader-TTS in docker-compose.yml): free, offline Piper voices.
+    tts-url: http://localhost:5002
+    dir: /tmp/ffreader/audio
+    # Characters per speech request; each chapter is narrated in pieces of this size.
+    max-chunk-chars: 1500
+    max-attempts: 4
+    retry-delay-ms: 3000
+    # Narration is CPU-bound: more parallel jobs only share the same CPU.
+    pool-size: 1
+    # Narrate new chapters automatically once their text (original or translated) is there.
+    auto-update: true
 
 logging:
   level:

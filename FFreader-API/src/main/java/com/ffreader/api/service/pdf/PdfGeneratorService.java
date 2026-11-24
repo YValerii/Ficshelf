@@ -2,7 +2,9 @@ package com.ffreader.api.service.pdf;
 
 import com.ffreader.api.config.FfreaderProperties;
 import com.ffreader.api.domain.Chapter;
+import com.ffreader.api.domain.ChapterTranslation;
 import com.ffreader.api.domain.Fanfic;
+import com.ffreader.api.domain.FanficTranslation;
 import com.ffreader.api.exception.FanficScrapeException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -13,14 +15,18 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 
 /**
- * Renders a fanfic's title, description and all chapters into one clean,
- * easy-to-read PDF (HTML tags stripped, plain wrapped text).
+ * Renders a fanfic's title, description and all chapters, or a translation of them, into one
+ * clean, easy-to-read PDF (HTML tags stripped, plain wrapped text).
  */
 @Slf4j
 @Service
@@ -37,6 +43,8 @@ public class PdfGeneratorService {
     private static final float BODY_LEADING = 15f;
     private static final int MAX_FILE_TITLE_LENGTH = 100;
     private static final int MAX_FILE_TITLE_BYTES = 200;
+
+    private static final String DEFAULT_CHAPTER_LABEL = "Chapter";
 
     private static final String FONT_REGULAR = "/fonts/DejaVuSans.ttf";
     private static final String FONT_BOLD = "/fonts/DejaVuSans-Bold.ttf";
@@ -57,13 +65,50 @@ public class PdfGeneratorService {
         }
     }
 
+    /** One chapter of the document: a heading and plain text with paragraphs separated by blank lines. */
+    private record Section(String heading, String text) {
+    }
+
     /**
      * @param fanfic   the fanfic whose title/description page is rendered first
      * @param chapters ordered chapters (raw HTML) to render below it
      * @return the absolute path of the generated PDF file
      */
     public String generate(Fanfic fanfic, List<Chapter> chapters) {
+        List<Section> sections = new ArrayList<>();
+        for (Chapter chapter : chapters) {
+            sections.add(new Section(heading(DEFAULT_CHAPTER_LABEL, chapter.getChapterNumber(), chapter.getTitle()),
+                    htmlToTextConverter.toPlainText(chapter.getRawHtml())));
+        }
         Path outputPath = pdfDir.resolve("%s %s.pdf".formatted(toFileTitle(fanfic.getTitle()), fanfic.getId()));
+        return render(fanfic.getId(), fanfic.getTitle(), buildMetaLine(fanfic), fanfic.getDescription(), sections, outputPath);
+    }
+
+    /**
+     * Renders a translation with the same layout as the original, using its translated title,
+     * description and chapter label, and falling back to the original where they are missing.
+     *
+     * @param chapters translated chapters, in the order they should appear
+     */
+    public String generateTranslation(Fanfic fanfic, FanficTranslation translation, List<ChapterTranslation> chapters) {
+        String label = isBlank(translation.getChapterLabel()) ? DEFAULT_CHAPTER_LABEL : translation.getChapterLabel();
+        List<Section> sections = new ArrayList<>();
+        for (ChapterTranslation chapter : chapters) {
+            sections.add(new Section(heading(label, chapter.getChapterNumber(), null), chapter.getContent()));
+        }
+        String title = isBlank(translation.getTitle()) ? fanfic.getTitle() : translation.getTitle();
+        String description = isBlank(translation.getDescription()) ? fanfic.getDescription() : translation.getDescription();
+        String metaLine = buildMetaLine(fanfic) + "  |  " + translation.getLanguage().toUpperCase(Locale.ROOT);
+        Path outputPath = pdfDir.resolve("%s [%s] %s.pdf".formatted(
+                toFileTitle(fanfic.getTitle()), translation.getLanguage(), fanfic.getId()));
+        return render(fanfic.getId(), title, metaLine, description, sections, outputPath);
+    }
+
+    private String render(UUID fanficId, String title, String metaLine, String description,
+                          List<Section> sections, Path outputPath) {
+        // Written beside the target and moved over it, so a download running meanwhile
+        // gets either the old PDF or the new one, never half of one.
+        Path tempPath = pdfDir.resolve(".%s.tmp".formatted(UUID.randomUUID()));
         try (PDDocument document = new PDDocument()) {
             PdfFontChain.LazyFont chineseJapanese = new PdfFontChain.LazyFont(document, FONT_CHINESE_JAPANESE);
             PdfFontChain.LazyFont korean = new PdfFontChain.LazyFont(document, FONT_KOREAN);
@@ -75,32 +120,56 @@ public class PdfGeneratorService {
             PageCursor cursor = new PageCursor(document, regularFont);
             cursor.newPage();
 
-            cursor.writeParagraph(fanfic.getTitle(), TITLE_SIZE, boldFont, TITLE_SIZE + 6);
-            cursor.writeMetaLine(buildMetaLine(fanfic));
+            cursor.writeParagraph(title, TITLE_SIZE, boldFont, TITLE_SIZE + 6);
+            cursor.writeMetaLine(metaLine);
             cursor.writeSpacer(10);
-            cursor.writeParagraph(fanfic.getDescription(), BODY_SIZE, regularFont, BODY_LEADING);
+            cursor.writeParagraph(description, BODY_SIZE, regularFont, BODY_LEADING);
 
-            for (Chapter chapter : chapters) {
+            for (Section section : sections) {
                 cursor.newPage();
-                String heading = "Chapter " + chapter.getChapterNumber()
-                        + (chapter.getTitle() != null && !chapter.getTitle().isBlank() ? ": " + chapter.getTitle() : "");
-                cursor.writeParagraph(heading, HEADING_SIZE, boldFont, HEADING_SIZE + 6);
+                cursor.writeParagraph(section.heading(), HEADING_SIZE, boldFont, HEADING_SIZE + 6);
                 cursor.writeSpacer(8);
 
-                String plainText = htmlToTextConverter.toPlainText(chapter.getRawHtml());
-                for (String paragraph : plainText.split("\n\n")) {
+                String text = section.text() == null ? "" : section.text();
+                for (String paragraph : text.split("\n\n")) {
                     cursor.writeParagraph(paragraph.replace("\n", " ").strip(), BODY_SIZE, regularFont, BODY_LEADING);
                     cursor.writeSpacer(6);
                 }
             }
 
             cursor.close();
-            document.save(outputPath.toFile());
+            if (Files.isDirectory(outputPath)) {
+                throw new IOException("A directory is in the way of " + outputPath);
+            }
+            document.save(tempPath.toFile());
+            moveIntoPlace(tempPath, outputPath);
         } catch (IOException e) {
-            throw new FanficScrapeException("Failed to generate PDF for fanfic " + fanfic.getId(), e);
+            throw new FanficScrapeException("Failed to generate PDF for fanfic " + fanficId, e);
+        } finally {
+            try {
+                Files.deleteIfExists(tempPath);
+            } catch (IOException e) {
+                log.warn("Could not delete temporary PDF {}: {}", tempPath, e.getMessage());
+            }
         }
         log.info("Generated PDF at {}", outputPath);
         return outputPath.toAbsolutePath().toString();
+    }
+
+    private static void moveIntoPlace(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static String heading(String label, Integer number, String chapterTitle) {
+        return label + " " + number + (isBlank(chapterTitle) ? "" : ": " + chapterTitle);
+    }
+
+    private static boolean isBlank(String text) {
+        return text == null || text.isBlank();
     }
 
     /** Story titles can contain characters that aren't allowed in file names, such as ':' on Windows. */

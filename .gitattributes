@@ -1,3 +1,7 @@
 # Shell scripts stop working with Windows line endings.
 *.sh text eol=lf
 FFreader-API/mvnw text eol=lf
+
+# Windows scripts need Windows line endings.
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

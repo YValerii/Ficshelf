@@ -1,0 +1,242 @@
+:host {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 20;
+  display: block;
+  pointer-events: none;
+}
+
+.player {
+  box-sizing: border-box;
+  width: min(920px, calc(100% - 16px));
+  margin: 0 auto 8px;
+  padding: 4px 12px 10px;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: var(--mat-sys-corner-extra-large);
+  background: color-mix(in srgb, var(--mat-sys-surface-container) 94%, transparent);
+  backdrop-filter: saturate(1.4) blur(16px);
+  box-shadow: var(--mat-sys-level3);
+  pointer-events: auto;
+  animation: player-in 280ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes player-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player {
+    animation: none;
+  }
+}
+
+// ---- seek bar ----------------------------------------------------------
+
+.player__seek {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.player__slider {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.player__time {
+  min-width: 5ch;
+  font: var(--mat-sys-label-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--mat-sys-on-surface-variant);
+  text-align: center;
+}
+
+// ---- main row ----------------------------------------------------------
+
+.player__main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.player__info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.player__art {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--mat-sys-corner-medium);
+  background: linear-gradient(135deg, var(--mat-sys-primary-container), var(--mat-sys-tertiary-container));
+  color: var(--mat-sys-on-primary-container);
+}
+
+.player__titles {
+  min-width: 0;
+}
+
+.player__title,
+.player__subtitle {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.player__title {
+  font: var(--mat-sys-title-small);
+  font-weight: 600;
+}
+
+.player__subtitle {
+  font: var(--mat-sys-body-small);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.player__edition {
+  margin-left: 4px;
+}
+
+.player__notice {
+  color: var(--mat-sys-primary);
+}
+
+.player__controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.player__play {
+  --mat-fab-container-elevation-shadow: none;
+  --mat-fab-hover-container-elevation-shadow: var(--mat-sys-level1);
+  margin-inline: 4px;
+}
+
+.player__extras {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.player__rate {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
+.is-active {
+  color: var(--mat-sys-primary);
+}
+
+.player__sleep-left {
+  font: var(--mat-sys-label-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--mat-sys-primary);
+}
+
+.player__volume {
+  display: flex;
+  align-items: center;
+}
+
+.player__volume-slider {
+  width: 88px;
+  margin: 0 4px 0 0;
+}
+
+// ---- menu contents (the panel itself is styled globally in styles.scss) --
+
+.menu-hint {
+  margin: 0;
+  padding: 8px 16px;
+  font: var(--mat-sys-body-small);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.chapter-row {
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+
+  &.is-current {
+    background: var(--mat-sys-secondary-container);
+    color: var(--mat-sys-on-secondary-container);
+  }
+}
+
+.chapter-row__play {
+  flex: 1;
+  min-width: 0;
+}
+
+.chapter-row__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.chapter-row__length {
+  margin-left: 16px;
+  font: var(--mat-sys-label-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+// ---- small screens -----------------------------------------------------
+
+@media (max-width: 760px) {
+  .hide-sm {
+    display: none !important;
+  }
+
+  .player__main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'info extras'
+      'controls controls';
+    row-gap: 2px;
+  }
+
+  .player__info {
+    grid-area: info;
+  }
+
+  .player__extras {
+    grid-area: extras;
+  }
+
+  .player__controls {
+    grid-area: controls;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 420px) {
+  .hide-xs {
+    display: none !important;
+  }
+
+  .player {
+    width: 100%;
+    margin: 0;
+    border-radius: var(--mat-sys-corner-extra-large) var(--mat-sys-corner-extra-large) 0 0;
+    border-bottom: 0;
+  }
+
+  .player__art {
+    display: none;
+  }
+}

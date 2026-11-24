@@ -1,14 +1,14 @@
 package com.ffreader.api.controller;
 
-import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.dto.CreateFanficRequest;
 import com.ffreader.api.dto.FanficResponse;
+import com.ffreader.api.dto.FanficResponseMapper;
 import com.ffreader.api.dto.PageResponse;
 import com.ffreader.api.service.FanficService;
+import com.ffreader.api.service.UpdateCheckService;
 import jakarta.validation.Valid;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -17,60 +17,122 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 @RestController
 @RequestMapping("/api/fanfics")
 public class FanficController {
 
     private final FanficService fanficService;
+    private final UpdateCheckService updateCheckService;
+    private final FanficResponseMapper mapper;
 
-    public FanficController(FanficService fanficService) {
+    public FanficController(FanficService fanficService,
+                            UpdateCheckService updateCheckService,
+                            FanficResponseMapper mapper) {
         this.fanficService = fanficService;
+        this.updateCheckService = updateCheckService;
+        this.mapper = mapper;
     }
 
     /** Endpoint #1: submit a fanfiction.net URL. Kicks off async parsing and returns immediately. */
     @PostMapping
     public ResponseEntity<FanficResponse> create(@Valid @RequestBody CreateFanficRequest request) {
-        Fanfic fanfic = fanficService.create(request);
-        return ResponseEntity.accepted().body(FanficResponse.from(fanfic));
+        return ResponseEntity.accepted().body(mapper.toResponse(fanficService.create(request)));
     }
 
     /** Endpoint #8: paginated list of all loaded fanfics. */
     @GetMapping
     public PageResponse<FanficResponse> list(
             @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        Page<FanficResponse> page = fanficService.list(pageable).map(FanficResponse::from);
-        return PageResponse.from(page);
+        return PageResponse.from(mapper.toResponses(fanficService.list(pageable)));
     }
 
     /** Convenience endpoint to poll a single fanfic's parsing status. */
     @GetMapping("/{id}")
     public FanficResponse get(@PathVariable UUID id) {
-        return FanficResponse.from(fanficService.get(id));
+        return mapper.toResponse(fanficService.get(id));
+    }
+
+    /** Loads only the chapters that are missing, such as ones published since, and rebuilds the PDF. */
+    @PostMapping("/{id}/update")
+    public ResponseEntity<FanficResponse> loadMissing(@PathVariable UUID id) {
+        return ResponseEntity.accepted().body(mapper.toResponse(fanficService.loadMissing(id)));
+    }
+
+    /** Deletes the chapters and PDF, then loads the whole story again. */
+    @PostMapping("/{id}/reload")
+    public ResponseEntity<FanficResponse> reload(@PathVariable UUID id) {
+        return ResponseEntity.accepted().body(mapper.toResponse(fanficService.reload(id)));
+    }
+
+    /** Asks the site whether the story has new chapters. The answer shows up on the story when the check ends. */
+    @PostMapping("/{id}/check-updates")
+    public ResponseEntity<FanficResponse> checkForUpdates(@PathVariable UUID id) {
+        return ResponseEntity.accepted().body(mapper.toResponse(updateCheckService.requestCheck(id)));
+    }
+
+    /** Checks every loaded story for new chapters, in the background. */
+    @PostMapping("/check-updates")
+    public ResponseEntity<Void> checkAllForUpdates() {
+        updateCheckService.requestCheckAll();
+        return ResponseEntity.accepted().build();
     }
 
     /** Endpoint #9: download the fully parsed fanfic as a PDF. */
     @GetMapping("/{id}/download")
     public ResponseEntity<Resource> download(@PathVariable UUID id) {
-        Path pdfPath = fanficService.getPdfPath(id);
-        Resource resource = new FileSystemResource(pdfPath);
-        ContentDisposition disposition = ContentDisposition.attachment()
-                .filename(pdfPath.getFileName().toString(), StandardCharsets.UTF_8)
-                .build();
-        return ResponseEntity.ok()
-                .contentType(MediaType.APPLICATION_PDF)
-                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
-                .body(resource);
+        return pdfResponse(fanficService.getPdfPath(id), null);
     }
 
-    /** Delete functionality: removes the fanfic, its chapters, extraction files and PDF. */
+    /** The original PDF and every finished translation in one ZIP file. */
+    @GetMapping("/{id}/download/all")
+    public ResponseEntity<StreamingResponseBody> downloadAll(@PathVariable UUID id) {
+        List<FanficService.DownloadableFile> files = fanficService.downloadableFiles(id);
+        String zipName = FanficService.toDownloadName(fanficService.get(id).getTitle()) + ".zip";
+        StreamingResponseBody body = out -> {
+            try (ZipOutputStream zip = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
+                for (FanficService.DownloadableFile file : files) {
+                    if (!Files.exists(file.path())) {
+                        continue; // Replaced or deleted since the list was made.
+                    }
+                    zip.putNextEntry(new ZipEntry(file.name()));
+                    Files.copy(file.path(), zip);
+                    zip.closeEntry();
+                }
+            }
+        };
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/zip"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, attachment(zipName))
+                .body(body);
+    }
+
+    /** Delete functionality: removes the fanfic, its chapters, extraction files, translations and PDFs. */
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
         fanficService.delete(id);
         return ResponseEntity.noContent().build();
+    }
+
+    static ResponseEntity<Resource> pdfResponse(Path pdfPath, String fileName) {
+        Resource resource = new FileSystemResource(pdfPath);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        attachment(fileName != null ? fileName : pdfPath.getFileName().toString()))
+                .body(resource);
+    }
+
+    private static String attachment(String fileName) {
+        return ContentDisposition.attachment().filename(fileName, StandardCharsets.UTF_8).build().toString();
     }
 }

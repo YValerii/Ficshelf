@@ -1,39 +1,49 @@
 <section aria-labelledby="stories-heading" [attr.aria-busy]="loading()">
   <div class="list-header">
-    <h2 id="stories-heading">Stories</h2>
+    <div class="list-header__title">
+      <h2 id="stories-heading">{{ i18n.t('list.title') }}</h2>
+      @if (totalElements() > 0) {
+        <span class="list-header__count">{{ countLabel() }}</span>
+      }
+    </div>
     @if (totalElements() > 0) {
-      <span class="list-header__count">{{ countLabel() }}</span>
+      <button matIconButton type="button"
+              [matTooltip]="i18n.t('list.checkAll')"
+              [attr.aria-label]="i18n.t('list.checkAll')"
+              (click)="checkAll.emit()">
+        <mat-icon aria-hidden="true">sync</mat-icon>
+      </button>
     }
   </div>
 
   @if (failed()) {
     <div class="message" role="alert">
       <span class="message__icon message__icon--error"><mat-icon aria-hidden="true">cloud_off</mat-icon></span>
-      <h3>Could not load your stories</h3>
-      <p>Check that the API is running, then try again.</p>
+      <h3>{{ i18n.t('list.loadFailedTitle') }}</h3>
+      <p>{{ i18n.t('list.loadFailedText') }}</p>
       <button matButton="tonal" type="button" (click)="retry.emit()">
         <mat-icon aria-hidden="true">refresh</mat-icon>
-        Try again
+        {{ i18n.t('list.retry') }}
       </button>
     </div>
   } @else if (fanfics().length > 0) {
     <div class="list-progress">
       @if (loading()) {
-        <mat-progress-bar mode="indeterminate" aria-label="Loading stories" />
+        <mat-progress-bar mode="indeterminate" [attr.aria-label]="i18n.t('list.loading')" />
       }
     </div>
 
     <ul class="list">
       @for (fanfic of fanfics(); track fanfic.id) {
         <li>
-          <app-fanfic-card [fanfic]="fanfic" (download)="download.emit(fanfic)" (delete)="delete.emit(fanfic)" />
+          <app-fanfic-card [fanfic]="fanfic" (action)="action.emit($event)" />
         </li>
       }
     </ul>
 
     @if (totalElements() > pageSizeOptions[0]) {
       <mat-paginator
-        aria-label="Choose a page of stories"
+        [attr.aria-label]="i18n.t('list.title')"
         [length]="totalElements()"
         [pageIndex]="pageIndex()"
         [pageSize]="pageSize()"
@@ -47,14 +57,18 @@
           <div class="skeleton__line skeleton__line--title"></div>
           <div class="skeleton__line skeleton__line--short"></div>
           <div class="skeleton__line"></div>
+          <div class="skeleton__footer">
+            <div class="skeleton__line skeleton__line--short"></div>
+            <div class="skeleton__pill"></div>
+          </div>
         </div>
       }
     </div>
   } @else {
     <div class="message">
       <span class="message__icon"><mat-icon aria-hidden="true">auto_stories</mat-icon></span>
-      <h3>Your library is empty</h3>
-      <p>Add your first story with the link field above.</p>
+      <h3>{{ i18n.t('list.emptyTitle') }}</h3>
+      <p>{{ i18n.t('list.emptyText') }}</p>
     </div>
   }
 </section>

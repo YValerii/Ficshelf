@@ -10,6 +10,8 @@ import com.ffreader.api.exception.FanficScrapeException;
 import com.ffreader.api.exception.PdfNotReadyException;
 import com.ffreader.api.repository.ChapterRepository;
 import com.ffreader.api.repository.FanficRepository;
+import com.ffreader.api.service.audio.AudioService;
+import com.ffreader.api.service.translation.TranslationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,6 +53,8 @@ class FanficServiceTest {
     @Mock ChapterRepository chapterRepository;
     @Mock ExtractionFileService extractionFileService;
     @Mock FanficParsingService parsingService;
+    @Mock TranslationService translationService;
+    @Mock AudioService audioService;
 
     @InjectMocks FanficService service;
 
@@ -217,6 +221,7 @@ class FanficServiceTest {
         verify(extractionFileService).deleteChapter("two.txt");
         assertThat(pdf).doesNotExist();
         verify(fanficRepository).delete(fanfic);
+        verify(translationService).deleteFilesForStory(ID);
     }
 
     @Test
@@ -295,11 +300,83 @@ class FanficServiceTest {
         verify(parsingService).release(ID);
     }
 
+    // ---- loadMissing / reload ------------------------------------------
+
+    @Test
+    void loadMissingQueuesAnIncrementalParse() {
+        Fanfic fanfic = fanfic(FanficStatus.PARSED);
+        fanfic.setErrorMessage("old");
+        when(fanficRepository.findById(ID)).thenReturn(Optional.of(fanfic));
+        when(fanficRepository.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(parsingService.tryReserve(ID)).thenReturn(true);
+
+        Fanfic queued = service.loadMissing(ID);
+
+        assertThat(queued.getStatus()).isEqualTo(FanficStatus.PENDING);
+        assertThat(queued.getErrorMessage()).isNull();
+        verify(parsingService).parseAsync(ID, ParseMode.MISSING);
+    }
+
+    @Test
+    void reloadQueuesAFullParse() {
+        when(fanficRepository.findById(ID)).thenReturn(Optional.of(fanfic(FanficStatus.PARSED)));
+        when(fanficRepository.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(parsingService.tryReserve(ID)).thenReturn(true);
+
+        service.reload(ID);
+
+        verify(parsingService).parseAsync(ID, ParseMode.FULL);
+    }
+
+    @Test
+    void reloadRefusesABusyStory() {
+        when(fanficRepository.findById(ID)).thenReturn(Optional.of(fanfic(FanficStatus.PARSING)));
+        when(parsingService.tryReserve(ID)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.reload(ID)).isInstanceOf(FanficBusyException.class);
+        verify(fanficRepository, never()).save(any());
+    }
+
+    @Test
+    void reloadReleasesTheStoryWhenTheQueueIsFull() {
+        when(fanficRepository.findById(ID)).thenReturn(Optional.of(fanfic(FanficStatus.PARSED)));
+        when(fanficRepository.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(parsingService.tryReserve(ID)).thenReturn(true);
+        doThrow(new TaskRejectedException("full")).when(parsingService).parseAsync(ID, ParseMode.MISSING);
+
+        assertThatThrownBy(() -> service.loadMissing(ID)).isInstanceOf(TaskRejectedException.class);
+        verify(parsingService).release(ID);
+    }
+
+    // ---- downloadableFiles ----------------------------------------------
+
+    @Test
+    void offersTheOriginalAndEveryTranslatedPdf(@TempDir Path dir) throws IOException {
+        Fanfic fanfic = fanfic(FanficStatus.PARSED);
+        fanfic.setTitle("Part 1: For Her");
+        fanfic.setPdfPath(Files.createFile(dir.resolve("story.pdf")).toString());
+        when(fanficRepository.findById(ID)).thenReturn(Optional.of(fanfic));
+        var uk = new com.ffreader.api.domain.FanficTranslation(ID, "uk");
+        uk.setPdfPath(Files.createFile(dir.resolve("uk.pdf")).toString());
+        when(translationService.withPdf(ID)).thenReturn(List.of(uk));
+
+        assertThat(service.downloadableFiles(ID)).extracting(FanficService.DownloadableFile::name)
+                .containsExactly("Part 1_ For Her.pdf", "Part 1_ For Her [uk].pdf");
+    }
+
+    @Test
+    void hasNothingToOfferWithoutAnyPdf() {
+        when(fanficRepository.findById(ID)).thenReturn(Optional.of(fanfic(FanficStatus.FAILED)));
+
+        assertThatThrownBy(() -> service.downloadableFiles(ID)).isInstanceOf(PdfNotReadyException.class);
+    }
+
     // ---- getPdfPath -----------------------------------------------------
 
+    /** PENDING and PARSING with a PDF happen while missing chapters load: the old PDF is still good. */
     @ParameterizedTest
-    @EnumSource(value = FanficStatus.class, names = {"PARSED", "PARSED_PARTIALLY"})
-    void pdfPathIsAvailableOnceParsed(FanficStatus status, @TempDir Path dir) throws IOException {
+    @EnumSource(value = FanficStatus.class, names = {"PARSED", "PARSED_PARTIALLY", "PENDING", "PARSING"})
+    void pdfPathIsAvailableWheneverAPdfExists(FanficStatus status, @TempDir Path dir) throws IOException {
         Path pdf = Files.createFile(dir.resolve("story.pdf"));
         Fanfic fanfic = fanfic(status);
         fanfic.setPdfPath(pdf.toString());
@@ -308,10 +385,9 @@ class FanficServiceTest {
         assertThat(service.getPdfPath(ID)).isEqualTo(pdf);
     }
 
-    @ParameterizedTest
-    @EnumSource(value = FanficStatus.class, names = {"PENDING", "PARSING", "FAILED"})
-    void pdfPathIsNotReadyBeforeParsingFinishes(FanficStatus status, @TempDir Path dir) throws IOException {
-        Fanfic fanfic = fanfic(status);
+    @Test
+    void pdfPathIsNotReadyForAFailedStory(@TempDir Path dir) throws IOException {
+        Fanfic fanfic = fanfic(FanficStatus.FAILED);
         fanfic.setPdfPath(Files.createFile(dir.resolve("story.pdf")).toString());
         when(fanficRepository.findById(ID)).thenReturn(Optional.of(fanfic));
 

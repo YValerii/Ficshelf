@@ -1,22 +1,46 @@
+<a class="skip-link" href="#main">{{ i18n.t('app.skipToContent') }}</a>
+
 <header class="app-bar">
   <div class="app-bar__inner">
     <div class="brand">
       <span class="brand__mark"><mat-icon aria-hidden="true">auto_stories</mat-icon></span>
       <span class="brand__name">FFreader</span>
     </div>
-    <button matIconButton type="button"
-            [matTooltip]="nextThemeLabel()"
-            [attr.aria-label]="nextThemeLabel()"
-            (click)="toggleTheme()">
-      <mat-icon aria-hidden="true">{{ themeIcon() }}</mat-icon>
-    </button>
+
+    <div class="app-bar__actions">
+      <button matButton type="button" class="lang-button"
+              [matMenuTriggerFor]="languageMenu"
+              [attr.aria-label]="i18n.t('app.language')"
+              [matTooltip]="i18n.t('app.language')">
+        <mat-icon aria-hidden="true">translate</mat-icon>
+        <span class="lang-button__code">{{ i18n.language().toUpperCase() }}</span>
+      </button>
+      <mat-menu #languageMenu="matMenu" xPosition="before">
+        @for (lang of uiLanguages; track lang.code) {
+          <button mat-menu-item type="button" role="menuitemradio"
+                  [attr.aria-checked]="i18n.language() === lang.code"
+                  [attr.lang]="lang.code"
+                  (click)="setLanguage(lang.code)">
+            <mat-icon aria-hidden="true">{{ i18n.language() === lang.code ? 'check' : '' }}</mat-icon>
+            <span>{{ lang.name }}</span>
+          </button>
+        }
+      </mat-menu>
+
+      <button matIconButton type="button"
+              [matTooltip]="nextThemeLabel()"
+              [attr.aria-label]="nextThemeLabel()"
+              (click)="toggleTheme()">
+        <mat-icon aria-hidden="true">{{ themeIcon() }}</mat-icon>
+      </button>
+    </div>
   </div>
 </header>
 
-<main class="page">
-  <section class="intro">
-    <h1>Your library</h1>
-    <p>Paste a fanfiction.net link and get the whole story as one clean, readable PDF.</p>
+<main id="main" class="page" tabindex="-1" [class.page--with-player]="!!player.session()">
+  <section class="hero" aria-labelledby="hero-title">
+    <h1 id="hero-title">{{ i18n.t('hero.title') }}</h1>
+    <p>{{ i18n.t('hero.subtitle') }}</p>
     <app-add-fanfic-form />
   </section>
 
@@ -29,6 +53,8 @@
     [failed]="store.failed()"
     (pageChange)="onPageChange($event)"
     (retry)="store.refresh()"
-    (download)="onDownload($event)"
-    (delete)="onDelete($event)" />
+    (checkAll)="onCheckAll()"
+    (action)="onAction($event)" />
 </main>
+
+<app-audio-player />

@@ -125,6 +125,6 @@ class ExtractionFileServiceTest {
 
     private static ExtractionFileService serviceFor(Path path) {
         return new ExtractionFileService(new FfreaderProperties(
-                null, null, new FfreaderProperties.Storage(path.toString(), path.toString())));
+                null, null, new FfreaderProperties.Storage(path.toString(), path.toString()), null, null));
     }
 }

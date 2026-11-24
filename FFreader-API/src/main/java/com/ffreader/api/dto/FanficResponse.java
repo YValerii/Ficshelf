@@ -1,11 +1,20 @@
 package com.ffreader.api.dto;
 
+import com.ffreader.api.domain.Audiobook;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
+import com.ffreader.api.domain.FanficTranslation;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
+/**
+ * @param remoteChaptersCount  chapters the site reported at the last check
+ * @param newChaptersCount     chapters published since the story was loaded
+ * @param missingChaptersCount chapters not loaded yet, whether new or failed before
+ * @param checkingForUpdates   an update check is running right now
+ */
 public record FanficResponse(
         UUID id,
         String sourceUrl,
@@ -27,9 +36,29 @@ public record FanficResponse(
         String errorMessage,
         boolean downloadReady,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Integer remoteChaptersCount,
+        int newChaptersCount,
+        int missingChaptersCount,
+        Instant lastCheckedAt,
+        String updateCheckError,
+        boolean checkingForUpdates,
+        List<TranslationResponse> translations,
+        List<AudiobookResponse> audiobooks
 ) {
     public static FanficResponse from(Fanfic f) {
+        return from(f, List.of(), false);
+    }
+
+    public static FanficResponse from(Fanfic f, List<FanficTranslation> translations, boolean checkingForUpdates) {
+        return from(f, translations, List.of(), checkingForUpdates);
+    }
+
+    public static FanficResponse from(Fanfic f, List<FanficTranslation> translations, List<Audiobook> audiobooks,
+                                      boolean checkingForUpdates) {
+        int known = f.getChaptersCount() != null ? f.getChaptersCount() : 0;
+        int remote = f.getRemoteChaptersCount() != null ? f.getRemoteChaptersCount() : known;
+        int loaded = f.getLoadedChaptersCount() != null ? f.getLoadedChaptersCount() : 0;
         return new FanficResponse(
                 f.getId(),
                 f.getSourceUrl(),
@@ -49,9 +78,18 @@ public record FanficResponse(
                 f.getPublishedAt(),
                 f.getStatus(),
                 f.getErrorMessage(),
-                (f.getStatus() == FanficStatus.PARSED || f.getStatus() == FanficStatus.PARSED_PARTIALLY) && f.getPdfPath() != null,
+                // While missing chapters load, the previous PDF stays downloadable until the new one replaces it.
+                f.getStatus() != FanficStatus.FAILED && f.getPdfPath() != null,
                 f.getCreatedAt(),
-                f.getUpdatedAt()
+                f.getUpdatedAt(),
+                f.getRemoteChaptersCount(),
+                Math.max(0, remote - known),
+                Math.max(0, Math.max(remote, known) - loaded),
+                f.getLastCheckedAt(),
+                f.getUpdateCheckError(),
+                checkingForUpdates,
+                translations.stream().map(t -> TranslationResponse.from(t, f.getLoadedChaptersCount())).toList(),
+                audiobooks.stream().map(a -> AudiobookResponse.from(a, a.textChapters(loaded, translations))).toList()
         );
     }
 }

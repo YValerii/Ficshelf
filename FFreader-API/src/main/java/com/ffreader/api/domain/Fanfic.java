@@ -47,6 +47,15 @@ public class Fanfic {
 
     private Instant publishedAt;
 
+    /** Chapter count the site reported at the last update check; more than chaptersCount means new chapters. */
+    private Integer remoteChaptersCount;
+
+    private Instant lastCheckedAt;
+
+    /** Why the last update check failed, or null if it succeeded. */
+    @Column(columnDefinition = "TEXT")
+    private String updateCheckError;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private FanficStatus status = FanficStatus.PENDING;

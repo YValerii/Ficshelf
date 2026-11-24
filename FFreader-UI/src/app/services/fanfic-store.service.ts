@@ -2,12 +2,12 @@ import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, EMPTY, filter, finalize, interval, Observable, Subject, switchMap, tap } from 'rxjs';
 
-import { Fanfic } from '../models/fanfic.model';
+import { Audiobook, Fanfic, isAudioRunning, isStoryBusy, isTranslationRunning, Translation } from '../models/fanfic.model';
 import { FanficService } from './fanfic.service';
 
 const POLL_INTERVAL_MS = 4000;
 
-/** Holds the current page of stories and refreshes it while any of them is still being parsed. */
+/** Holds the current page of stories and refreshes it while any of them has a job running. */
 @Injectable({ providedIn: 'root' })
 export class FanficStore {
   private readonly api = inject(FanficService);
@@ -20,8 +20,16 @@ export class FanficStore {
   readonly loading = signal(true);
   readonly failed = signal(false);
 
+  /** Target languages: fetched afresh on each subscription, as the translator's installed languages can change. */
+  readonly translationLanguages$ = this.api.translationLanguages();
+
+  /** Voices of the speech service; fetched afresh each time, as voices get installed. */
+  readonly voices$ = this.api.voices();
+
   private readonly hasActiveJobs = computed(() =>
-    this.fanfics().some((f) => f.status === 'PENDING' || f.status === 'PARSING')
+    this.fanfics().some(
+      (f) => isStoryBusy(f) || f.translations.some(isTranslationRunning) || f.audiobooks.some(isAudioRunning)
+    )
   );
 
   constructor() {
@@ -68,8 +76,112 @@ export class FanficStore {
     return this.api.delete(id).pipe(tap(() => this.refresh()));
   }
 
-  download(id: string): Observable<Blob> {
-    return this.api.download(id);
+  loadMissing(id: string): Observable<Fanfic> {
+    return this.api.loadMissing(id).pipe(tap((fanfic) => this.replace(fanfic)));
+  }
+
+  reloadStory(id: string): Observable<Fanfic> {
+    return this.api.reload(id).pipe(tap((fanfic) => this.replace(fanfic)));
+  }
+
+  checkForUpdates(id: string): Observable<Fanfic> {
+    return this.api.checkForUpdates(id).pipe(tap((fanfic) => this.replace({ ...fanfic, checkingForUpdates: true })));
+  }
+
+  checkAllForUpdates(): Observable<void> {
+    return this.api.checkAllForUpdates().pipe(
+      tap(() => {
+        // Each check is too short-lived to catch by polling alone, so look again a little later.
+        setTimeout(() => this.reload.next({ silent: true }), POLL_INTERVAL_MS * 2);
+      })
+    );
+  }
+
+  translate(id: string, language: string): Observable<Translation> {
+    return this.api.translate(id, language).pipe(tap((translation) => this.replaceTranslation(id, translation)));
+  }
+
+  deleteTranslation(id: string, language: string): Observable<void> {
+    return this.api.deleteTranslation(id, language).pipe(tap(() => this.refresh()));
+  }
+
+  createAudiobook(id: string, source: string, voice: string | null, speaker: string | null): Observable<Audiobook> {
+    return this.api
+      .createAudiobook(id, source, voice, speaker)
+      .pipe(tap((audiobook) => this.replaceAudiobook(id, audiobook)));
+  }
+
+  deleteAudiobook(id: string, source: string): Observable<void> {
+    return this.api.deleteAudiobook(id, source).pipe(tap(() => this.refresh()));
+  }
+
+  audiobookDownloadUrl(id: string, source: string): string {
+    return this.api.audiobookDownloadUrl(id, source);
+  }
+
+  voiceSampleUrl(voice: string, speaker: string | null): string {
+    return this.api.voiceSampleUrl(voice, speaker);
+  }
+
+  /** Shows a saved listening position on the story's card without waiting for a refresh. */
+  updateListeningPosition(id: string, source: string, chapter: number, positionSeconds: number, playbackRate: number): void {
+    const listenedAt = new Date().toISOString();
+    this.fanfics.update((list) =>
+      list.map((f) =>
+        f.id !== id
+          ? f
+          : {
+              ...f,
+              audiobooks: f.audiobooks.map((a) =>
+                a.source !== source
+                  ? a
+                  : { ...a, lastChapter: chapter, lastPositionSeconds: positionSeconds, playbackRate, lastListenedAt: listenedAt }
+              )
+            }
+      )
+    );
+  }
+
+  downloadUrl(id: string): string {
+    return this.api.downloadUrl(id);
+  }
+
+  translationDownloadUrl(id: string, language: string): string {
+    return this.api.translationDownloadUrl(id, language);
+  }
+
+  downloadAllUrl(id: string): string {
+    return this.api.downloadAllUrl(id);
+  }
+
+  /** Shows a story's new state right away, which also starts polling if a job began. */
+  private replace(fanfic: Fanfic): void {
+    this.fanfics.update((list) => list.map((f) => (f.id === fanfic.id ? fanfic : f)));
+  }
+
+  private replaceTranslation(id: string, translation: Translation): void {
+    this.fanfics.update((list) =>
+      list.map((f) => {
+        if (f.id !== id) {
+          return f;
+        }
+        const others = f.translations.filter((t) => t.language !== translation.language);
+        const translations = [...others, translation].sort((a, b) => a.language.localeCompare(b.language));
+        return { ...f, translations };
+      })
+    );
+  }
+
+  private replaceAudiobook(id: string, audiobook: Audiobook): void {
+    this.fanfics.update((list) =>
+      list.map((f) => {
+        if (f.id !== id) {
+          return f;
+        }
+        const others = f.audiobooks.filter((a) => a.source !== audiobook.source);
+        return { ...f, audiobooks: sortAudiobooks([...others, audiobook]) };
+      })
+    );
   }
 
   private fetchPage(silent: boolean): Observable<unknown> {
@@ -102,4 +214,10 @@ export class FanficStore {
       })
     );
   }
+}
+
+/** The original first, then translations by language. */
+function sortAudiobooks(audiobooks: Audiobook[]): Audiobook[] {
+  const key = (a: Audiobook) => (a.source === 'original' ? '' : a.source);
+  return audiobooks.sort((a, b) => key(a).localeCompare(key(b)));
 }

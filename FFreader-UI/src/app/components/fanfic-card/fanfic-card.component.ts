@@ -1,21 +1,80 @@
-import { DatePipe, DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDividerModule } from '@angular/material/divider';
 import { MatIconModule } from '@angular/material/icon';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
-import { Fanfic } from '../../models/fanfic.model';
+import { I18nService } from '../../i18n/i18n.service';
+import {
+  Audiobook,
+  Fanfic,
+  isAudioRunning,
+  isPlayable,
+  isStoryBusy,
+  isTranslationRunning,
+  ORIGINAL_SOURCE,
+  Translation
+} from '../../models/fanfic.model';
+import { AudioPlayerService } from '../../services/audio-player.service';
+import { FanficStore } from '../../services/fanfic-store.service';
+import { formatDuration } from '../../services/time-format';
 import { StatusBadgeComponent } from '../status-badge/status-badge.component';
+
+export type FanficActionType =
+  | 'loadMissing'
+  | 'checkUpdates'
+  | 'reload'
+  | 'delete'
+  | 'translate'
+  | 'translateLanguage'
+  | 'deleteTranslation'
+  | 'audio'
+  | 'regenerateAudio'
+  | 'deleteAudio';
+
+export interface FanficAction {
+  type: FanficActionType;
+  fanfic: Fanfic;
+  /** For translation actions: the target language. */
+  language?: string;
+  /** For audio actions: "original" or a translation's language. */
+  source?: string;
+}
+
+interface DownloadFile {
+  label: string;
+  icon: string;
+  url: string;
+}
+
+const AUDIO_ICONS: Record<Audiobook['status'], string> = {
+  PENDING: 'schedule',
+  GENERATING: 'sync',
+  READY: 'headphones',
+  READY_PARTIALLY: 'warning',
+  FAILED: 'error'
+};
+
+const TRANSLATION_ICONS: Record<Translation['status'], string> = {
+  PENDING: 'schedule',
+  TRANSLATING: 'sync',
+  TRANSLATED: 'check_circle',
+  TRANSLATED_PARTIALLY: 'warning',
+  FAILED: 'error'
+};
 
 @Component({
   selector: 'app-fanfic-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     DatePipe,
-    DecimalPipe,
     MatButtonModule,
+    MatDividerModule,
     MatIconModule,
+    MatMenuModule,
     MatProgressBarModule,
     MatTooltipModule,
     StatusBadgeComponent
@@ -24,14 +83,23 @@ import { StatusBadgeComponent } from '../status-badge/status-badge.component';
   styleUrl: './fanfic-card.component.scss'
 })
 export class FanficCardComponent {
-  readonly fanfic = input.required<Fanfic>();
+  private readonly store = inject(FanficStore);
+  readonly player = inject(AudioPlayerService);
+  readonly i18n = inject(I18nService);
 
-  readonly download = output<void>();
-  readonly delete = output<void>();
+  readonly fanfic = input.required<Fanfic>();
+  readonly action = output<FanficAction>();
+
+  readonly busy = computed(() => isStoryBusy(this.fanfic()));
+  readonly loading = computed(() => ['PENDING', 'PARSING'].includes(this.fanfic().status));
+  /** Translations and narration run beside each other, but hold back jobs that change the story. */
+  readonly translationBusy = computed(
+    () => this.fanfic().translations.some(isTranslationRunning) || this.fanfic().audiobooks.some(isAudioRunning)
+  );
 
   readonly tags = computed(() => {
     const { rating, language, genre } = this.fanfic();
-    return [rating && `Rated ${rating}`, language, genre].filter(Boolean).join(' · ');
+    return [rating && this.i18n.t('card.rated', { rating }), language, genre].filter(Boolean).join(' · ');
   });
 
   readonly chapters = computed(() => {
@@ -39,11 +107,222 @@ export class FanficCardComponent {
     if (total == null) {
       return null;
     }
-    const label = total === 1 ? 'chapter' : 'chapters';
-    return loaded != null && loaded !== total ? `${loaded} of ${total} ${label}` : `${total} ${label}`;
+    return loaded != null && loaded !== total
+      ? this.i18n.t('card.chaptersOf', { loaded, count: total })
+      : this.i18n.t('card.chapters', { count: total });
   });
 
-  readonly downloadHint = computed(() =>
-    this.fanfic().downloadReady ? 'Download PDF' : 'The PDF will be available once parsing finishes'
-  );
+  /** Determinate progress while chapters load; null before the chapter count is known. */
+  readonly progress = computed(() => {
+    const { status, loadedChaptersCount, chaptersCount } = this.fanfic();
+    if (status !== 'PARSING' || !chaptersCount) {
+      return null;
+    }
+    const loaded = loadedChaptersCount ?? 0;
+    return {
+      current: Math.min(loaded + 1, chaptersCount),
+      total: chaptersCount,
+      percent: Math.round((loaded / chaptersCount) * 100)
+    };
+  });
+
+  /** Offers to load chapters the site has but the library doesn't. */
+  readonly updateBanner = computed(() => {
+    const story = this.fanfic();
+    if (this.loading()) {
+      return null;
+    }
+    if (story.newChaptersCount > 0) {
+      return {
+        icon: 'new_releases',
+        text: this.i18n.t('card.newChapters', { count: story.newChaptersCount }),
+        action: this.i18n.t('card.loadNew')
+      };
+    }
+    if (story.missingChaptersCount > 0 && story.status !== 'PARSED') {
+      return {
+        icon: 'downloading',
+        text: this.i18n.t('card.missingChapters', { count: story.missingChaptersCount }),
+        action: this.i18n.t('card.loadMissing')
+      };
+    }
+    return null;
+  });
+
+  readonly checkedLabel = computed(() => {
+    const story = this.fanfic();
+    if (story.checkingForUpdates) {
+      return this.i18n.t('card.checking');
+    }
+    return story.lastCheckedAt ? this.i18n.t('card.checked', { time: this.i18n.timeAgo(story.lastCheckedAt) }) : null;
+  });
+
+  readonly files = computed<DownloadFile[]>(() => {
+    const story = this.fanfic();
+    const files: DownloadFile[] = [];
+    if (story.downloadReady) {
+      files.push({ label: this.i18n.t('card.downloadOriginal'), icon: 'menu_book', url: this.store.downloadUrl(story.id) });
+    }
+    for (const translation of story.translations) {
+      if (translation.downloadReady) {
+        files.push({
+          label: this.i18n.languageName(translation.language),
+          icon: 'translate',
+          url: this.store.translationDownloadUrl(story.id, translation.language)
+        });
+      }
+    }
+    for (const audiobook of story.audiobooks) {
+      if (isPlayable(audiobook)) {
+        files.push({
+          label: this.i18n.t('card.audioFile', { edition: this.editionName(audiobook) }),
+          icon: 'headphones',
+          url: this.store.audiobookDownloadUrl(story.id, audiobook.source)
+        });
+      }
+    }
+    return files;
+  });
+
+  readonly downloadAllUrl = computed(() => this.store.downloadAllUrl(this.fanfic().id));
+
+  readonly canTranslate = computed(() => {
+    const story = this.fanfic();
+    return this.loading() || (story.loadedChaptersCount ?? 0) > 0;
+  });
+
+  /** Narration needs text: loaded chapters, or a translation. */
+  readonly canNarrate = computed(() => {
+    const story = this.fanfic();
+    return (story.loadedChaptersCount ?? 0) > 0 || story.translations.some((t) => t.translatedChaptersCount > 0);
+  });
+
+  /** The audiobook listened to most recently, to resume with one click. */
+  readonly resumable = computed(() => {
+    const playable = this.fanfic().audiobooks.filter(isPlayable);
+    const listened = playable
+      .filter((a) => a.lastListenedAt)
+      .sort((a, b) => b.lastListenedAt!.localeCompare(a.lastListenedAt!));
+    return listened[0] ?? playable[0] ?? null;
+  });
+
+  emit(type: FanficActionType, language?: string): void {
+    this.action.emit({ type, fanfic: this.fanfic(), language });
+  }
+
+  emitAudio(type: FanficActionType, source?: string): void {
+    this.action.emit({ type, fanfic: this.fanfic(), source });
+  }
+
+  play(audiobook: Audiobook, fromStart = false): void {
+    this.player.open(this.fanfic(), audiobook, { fromStart });
+  }
+
+  /** The main audio button: resume, or open the narration dialog. */
+  listen(): void {
+    const audiobook = this.resumable();
+    if (audiobook) {
+      if (this.isPlayingNow(audiobook)) {
+        this.player.pause();
+      } else {
+        this.play(audiobook);
+      }
+    } else {
+      this.emitAudio('audio');
+    }
+  }
+
+  isPlayingNow(audiobook: Audiobook): boolean {
+    return this.player.isCurrent(this.fanfic().id, audiobook.source) && this.player.playing();
+  }
+
+  audioIcon(audiobook: Audiobook): string {
+    if (this.isPlayingNow(audiobook)) {
+      return 'graphic_eq';
+    }
+    return audiobook.outdated ? 'update' : AUDIO_ICONS[audiobook.status];
+  }
+
+  editionName(audiobook: Audiobook): string {
+    return audiobook.source === ORIGINAL_SOURCE
+      ? this.i18n.t('audio.original')
+      : this.i18n.languageName(audiobook.source);
+  }
+
+  /** "3 of 12" while narrating, otherwise the length; plus how far the listener got. */
+  audioDetail(audiobook: Audiobook): string {
+    if (isAudioRunning(audiobook) && audiobook.totalChapters > 0) {
+      return this.i18n.t('card.translationProgress', {
+        done: audiobook.generatedChaptersCount,
+        total: audiobook.totalChapters
+      });
+    }
+    return audiobook.durationSeconds > 0 ? formatDuration(audiobook.durationSeconds, this.i18n) : '';
+  }
+
+  /** Where listening stopped, e.g. "Chapter 4 of 12". */
+  audioPosition(audiobook: Audiobook): string | null {
+    if (audiobook.lastChapter == null) {
+      return null;
+    }
+    return this.i18n.t('card.audioPosition', { chapter: audiobook.lastChapter, total: audiobook.generatedChaptersCount });
+  }
+
+  audioLabel(audiobook: Audiobook): string {
+    return this.i18n.t('card.audioActions', {
+      edition: this.editionName(audiobook),
+      status: this.i18n.t(`audioStatus.${audiobook.status}`)
+    });
+  }
+
+  audioTooltip(audiobook: Audiobook): string {
+    if (audiobook.errorMessage) {
+      return audiobook.errorMessage;
+    }
+    if (audiobook.outdated) {
+      return this.i18n.t('card.audioOutdated');
+    }
+    return this.audioPosition(audiobook) ?? '';
+  }
+
+  isPlayable(audiobook: Audiobook): boolean {
+    return isPlayable(audiobook);
+  }
+
+  isAudioRunning(audiobook: Audiobook): boolean {
+    return isAudioRunning(audiobook);
+  }
+
+  audioDownloadUrl(audiobook: Audiobook): string {
+    return this.store.audiobookDownloadUrl(this.fanfic().id, audiobook.source);
+  }
+
+  translationIcon(translation: Translation): string {
+    return TRANSLATION_ICONS[translation.status];
+  }
+
+  translationDetail(translation: Translation): string | null {
+    if (isTranslationRunning(translation) && translation.totalChapters > 0) {
+      return this.i18n.t('card.translationProgress', {
+        done: translation.translatedChaptersCount,
+        total: translation.totalChapters
+      });
+    }
+    return null;
+  }
+
+  translationLabel(translation: Translation): string {
+    return this.i18n.t('card.translationActions', {
+      language: this.i18n.languageName(translation.language),
+      status: this.i18n.t(`translationStatus.${translation.status}`)
+    });
+  }
+
+  isRunning(translation: Translation): boolean {
+    return isTranslationRunning(translation);
+  }
+
+  translationDownloadUrl(translation: Translation): string {
+    return this.store.translationDownloadUrl(this.fanfic().id, translation.language);
+  }
 }

@@ -38,6 +38,11 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-ffreader}
       FFREADER_STORAGE_EXTRACTIONDIR: /data/extractions
       FFREADER_STORAGE_PDFDIR: /data/pdfs
+      FFREADER_TRANSLATION_PROVIDER: ${FFREADER_TRANSLATION_PROVIDER:-libretranslate}
+      FFREADER_TRANSLATION_LIBRETRANSLATEURL: http://libretranslate:5000
+      FFREADER_TRANSLATION_DEEPLAPIKEY: ${DEEPL_API_KEY:-}
+      FFREADER_AUDIO_TTSURL: http://tts:5002
+      FFREADER_AUDIO_DIR: /data/audio
     volumes:
       - apidata:/data
     healthcheck:
@@ -46,6 +51,31 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+
+  # Free, self-hosted machine translation. The first start downloads the language models
+  # (a few GB), which takes a while; translations wait and retry until it is up.
+  libretranslate:
+    image: libretranslate/libretranslate:latest
+    restart: unless-stopped
+    environment:
+      # Keep in step with ffreader.translation.languages in the API.
+      LT_LOAD_ONLY: en,uk,pl,de,fr,es,it,pt,cs,nl,tr,ru,ja,ko
+      LT_DISABLE_WEB_UI: "true"
+    ports:
+      # This machine only: lets an API started outside Docker (local development) reach it.
+      - "127.0.0.1:${FFREADER_LT_PORT:-5000}:5000"
+    volumes:
+      - ltmodels:/home/libretranslate/.local
+
+  # Free, offline text-to-speech (Piper). Each voice is downloaded on first use (60-110 MB).
+  tts:
+    build: ./FFreader-TTS
+    restart: unless-stopped
+    ports:
+      # This machine only: lets an API started outside Docker (local development) reach it.
+      - "127.0.0.1:${FFREADER_TTS_PORT:-5002}:5002"
+    volumes:
+      - ttsvoices:/data
 
   ui:
     build: ./FFreader-UI
@@ -64,3 +94,5 @@ services:
 volumes:
   pgdata:
   apidata:
+  ltmodels:
+  ttsvoices:

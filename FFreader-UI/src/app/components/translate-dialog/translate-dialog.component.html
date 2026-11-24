@@ -1,0 +1,60 @@
+<h2 mat-dialog-title>
+  <mat-icon aria-hidden="true">translate</mat-icon>
+  {{ i18n.t('translate.title') }}
+</h2>
+
+<mat-dialog-content>
+  <p class="story-title">{{ data.fanfic.title || data.fanfic.sourceUrl }}</p>
+
+  @if (loading()) {
+    <div class="state"><mat-spinner diameter="32" /></div>
+  } @else if (failed()) {
+    <p class="state state--error" role="alert">{{ i18n.t('translate.loadFailed') }}</p>
+  } @else {
+    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="search">
+      <mat-icon matPrefix aria-hidden="true">search</mat-icon>
+      <mat-label>{{ i18n.t('translate.search') }}</mat-label>
+      <input matInput type="search" autocomplete="off" [value]="query()" (input)="onQuery($event)">
+    </mat-form-field>
+
+    @if (filtered().length > 0) {
+      <mat-selection-list class="languages" [multiple]="false" hideSingleSelectionIndicator
+                          [attr.aria-label]="i18n.t('translate.languages')"
+                          (selectionChange)="onSelectionChange($event)">
+        @for (option of filtered(); track option.code) {
+          <mat-list-option [value]="option.code" [selected]="option.code === selected()" [disabled]="isBusy(option)">
+            <span matListItemTitle class="option-title">
+              @if (option.existing) {
+                <span class="tag" [class.tag--busy]="isBusy(option)">
+                  {{ isBusy(option) ? i18n.t('translate.inProgress') : i18n.t('translate.exists') }}
+                </span>
+              } @else if (option.code === selected()) {
+                <mat-icon aria-hidden="true" class="check">check</mat-icon>
+              }
+              {{ option.name }}
+            </span>
+            @if (option.nativeName !== option.name) {
+              <span matListItemLine [attr.lang]="option.code">{{ option.nativeName }}</span>
+            }
+          </mat-list-option>
+        }
+      </mat-selection-list>
+    } @else if (query()) {
+      <p class="state">{{ i18n.t('translate.noMatch', { query: query() }) }}</p>
+    } @else {
+      <p class="state">{{ i18n.t('translate.noneInstalled') }}</p>
+    }
+  }
+
+  <p class="note">
+    <mat-icon aria-hidden="true">info</mat-icon>
+    <span>{{ i18n.t('translate.note') }}</span>
+  </p>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button matButton type="button" mat-dialog-close>{{ i18n.t('dialog.cancel') }}</button>
+  <button matButton="filled" type="button" [disabled]="!selected()" (click)="submit()">
+    {{ submitLabel() }}
+  </button>
+</mat-dialog-actions>

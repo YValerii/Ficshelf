@@ -16,6 +16,9 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { finalize } from 'rxjs';
 
+import { httpErrorKey } from '../../i18n/http-error';
+import { I18nService } from '../../i18n/i18n.service';
+import { MessageKey } from '../../i18n/messages.en';
 import { FanficStore } from '../../services/fanfic-store.service';
 
 // Matches CreateFanficRequest in the API.
@@ -44,12 +47,13 @@ export class AddFanficFormComponent {
   private readonly store = inject(FanficStore);
   private readonly snackBar = inject(MatSnackBar);
   private readonly formDirective = viewChild.required(FormGroupDirective);
+  readonly i18n = inject(I18nService);
 
   readonly url = new FormControl('', { nonNullable: true, validators: storyUrl });
   readonly form = new FormGroup({ url: this.url });
 
   readonly submitting = signal(false);
-  readonly serverError = signal<string | null>(null);
+  readonly serverError = signal<MessageKey | null>(null);
   readonly urlValue = toSignal(this.url.valueChanges, { initialValue: '' });
 
   submit(): void {
@@ -66,11 +70,10 @@ export class AddFanficFormComponent {
       .subscribe({
         next: () => {
           this.formDirective().resetForm({ url: '' });
-          this.snackBar.open('Story added to the queue', 'Dismiss', { duration: 3000 });
+          this.snackBar.open(this.i18n.t('form.added'), this.i18n.t('notify.dismiss'), { duration: 3000 });
         },
         error: (err) => {
-          const message = err?.error?.message || 'Could not add that story. Please try again.';
-          this.serverError.set(message);
+          this.serverError.set(httpErrorKey(err, { 400: 'error.invalidLink' }));
           this.url.setErrors({ server: true });
         }
       });

@@ -46,7 +46,7 @@ class WebDriverFactoryTest {
 
     @Test
     void setsUpTheDriverBinaryOnce() {
-        new WebDriverFactory(new FfreaderProperties(null, null, null));
+        new WebDriverFactory(new FfreaderProperties(null, null, null, null, null));
 
         driverManager.verify(WebDriverManager::chromedriver);
     }
@@ -95,13 +95,13 @@ class WebDriverFactoryTest {
 
     @Test
     void everyCallGetsItsOwnBrowser() {
-        WebDriverFactory factory = new WebDriverFactory(new FfreaderProperties(null, null, null));
+        WebDriverFactory factory = new WebDriverFactory(new FfreaderProperties(null, null, null, null, null));
 
         assertThat(factory.newDriver()).isNotSameAs(factory.newDriver());
     }
 
     private WebDriver newDriver(FfreaderProperties.Scraper scraper) {
-        return new WebDriverFactory(new FfreaderProperties(scraper, null, null)).newDriver();
+        return new WebDriverFactory(new FfreaderProperties(scraper, null, null, null, null)).newDriver();
     }
 
     @SuppressWarnings("unchecked")

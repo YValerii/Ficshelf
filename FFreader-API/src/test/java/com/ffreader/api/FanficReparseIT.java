@@ -12,6 +12,16 @@ import com.ffreader.api.service.scraper.FanficScraperService;
 import com.ffreader.api.service.scraper.ScrapedChapter;
 import com.ffreader.api.service.scraper.ScrapedFanficInfo;
 import com.ffreader.api.service.scraper.WebDriverFactory;
+import com.ffreader.api.domain.FanficTranslation;
+import com.ffreader.api.domain.TranslationStatus;
+import com.ffreader.api.domain.AudioChapter;
+import com.ffreader.api.domain.AudioStatus;
+import com.ffreader.api.domain.Audiobook;
+import com.ffreader.api.service.audio.AudioService;
+import com.ffreader.api.service.audio.SpeechClient;
+import com.ffreader.api.service.audio.Voice;
+import com.ffreader.api.service.translation.TranslationProvider;
+import com.ffreader.api.service.translation.TranslationService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,15 +66,20 @@ class FanficReparseIT {
     static void storageDirs(DynamicPropertyRegistry registry) {
         registry.add("ffreader.storage.extraction-dir", () -> storage.resolve("extractions").toString());
         registry.add("ffreader.storage.pdf-dir", () -> storage.resolve("pdfs").toString());
+        registry.add("ffreader.audio.dir", () -> storage.resolve("audio").toString());
     }
 
     @MockitoBean WebDriverFactory webDriverFactory;
     @MockitoBean FanficScraperService scraperService;
+    @MockitoBean TranslationProvider translationProvider;
+    @MockitoBean SpeechClient speechClient;
 
     @Autowired FanficService fanficService;
     @Autowired FanficParsingService parsingService;
     @Autowired FanficRepository fanficRepository;
     @Autowired ChapterRepository chapterRepository;
+    @Autowired TranslationService translationService;
+    @Autowired AudioService audioService;
 
     private String url;
     private UUID createdId;
@@ -133,6 +148,96 @@ class FanficReparseIT {
         awaitJobFinished(createdId);
         verify(scraperService, times(1)).fetchInfo(any(), any());
         assertThat(fanficService.get(createdId).getStatus()).isEqualTo(FanficStatus.PARSED);
+    }
+
+    @Test
+    void loadingMissingChaptersKeepsTheOnesAlreadyLoaded() {
+        submitAndAwaitParsed();
+        String storyId = fanficService.get(createdId).getExternalId();
+        when(scraperService.fetchInfo(any(), any())).thenReturn(new ScrapedFanficInfo(
+                storyId, "Part 1: Заголовок", "Description", "T", "English", "Romance", "A., B.",
+                3, 1500, 1, 2, 3, null));
+        chapterText("second");
+
+        fanficService.loadMissing(createdId);
+        awaitJobFinished(createdId);
+
+        Fanfic fanfic = fanficService.get(createdId);
+        assertThat(fanfic.getStatus()).as(fanfic.getErrorMessage()).isEqualTo(FanficStatus.PARSED);
+        assertThat(fanfic.getLoadedChaptersCount()).isEqualTo(3);
+        assertThat(chapters()).extracting(Chapter::getRawHtml)
+                .containsExactly("<p>first</p>", "<p>first</p>", "<p>second</p>");
+        assertThat(Path.of(fanfic.getPdfPath())).exists();
+    }
+
+    @Test
+    void translatesAStoryIntoItsOwnPdf() {
+        when(translationProvider.translate(any(), any())).thenAnswer(call ->
+                call.<List<String>>getArgument(0).stream().map(text -> "UK " + text).toList());
+        submitAndAwaitParsed();
+
+        translationService.request(createdId, "uk");
+
+        await().atMost(Duration.ofSeconds(60)).until(() ->
+                translationService.list(createdId).getFirst().getStatus() == TranslationStatus.TRANSLATED);
+        FanficTranslation translation = translationService.list(createdId).getFirst();
+        assertThat(translation.getTranslatedChaptersCount()).isEqualTo(2);
+        assertThat(translation.getTitle()).isEqualTo("UK Part 1: Заголовок");
+        assertThat(translationService.getPdfPath(createdId, "uk")).exists();
+        assertThat(fanficService.downloadableFiles(createdId)).hasSize(2);
+    }
+
+    @Test
+    void narratesAStoryAndKeepsTheListeningPositionWhileItWorks() {
+        mockSpeech();
+        submitAndAwaitParsed();
+
+        audioService.request(createdId, "original", null, null);
+        // Saved while the generator is saving its own progress: the generator must not overwrite it.
+        audioService.savePosition(createdId, "original", 2, 30.5, 1.5);
+
+        await().atMost(Duration.ofSeconds(60)).until(() ->
+                audioService.get(createdId, "original").getStatus() == AudioStatus.READY);
+        Audiobook audiobook = audioService.get(createdId, "original");
+        assertThat(audiobook.getVoice()).isEqualTo("en_US-lessac-medium");
+        assertThat(audiobook.getGeneratedChaptersCount()).isEqualTo(2);
+        assertThat(audiobook.getDurationSeconds()).isEqualTo(4.0);
+        assertThat(audiobook.getLastChapter()).isEqualTo(2);
+        assertThat(audiobook.getLastPositionSeconds()).isEqualTo(30.5);
+        assertThat(audiobook.getPlaybackRate()).isEqualTo(1.5);
+        assertThat(audioService.chapters(audiobook)).extracting(AudioChapter::getTitle)
+                .containsExactly("Chapter 1", "Chapter 2");
+        assertThat(audioService.chapterFile(createdId, "original", 2)).exists();
+    }
+
+    @Test
+    void deletingATranslationDeletesItsAudiobook() {
+        mockSpeech();
+        when(translationProvider.translate(any(), any())).thenAnswer(call ->
+                call.<List<String>>getArgument(0).stream().map(text -> "UK " + text).toList());
+        submitAndAwaitParsed();
+        translationService.request(createdId, "uk");
+        await().atMost(Duration.ofSeconds(60)).until(() ->
+                translationService.list(createdId).getFirst().getStatus() == TranslationStatus.TRANSLATED);
+
+        audioService.request(createdId, "uk", null, null);
+        await().atMost(Duration.ofSeconds(60)).until(() ->
+                audioService.get(createdId, "uk").getStatus() == AudioStatus.READY);
+        Path file = audioService.chapterFile(createdId, "uk", 1);
+
+        translationService.delete(createdId, "uk");
+
+        assertThat(audioService.list(createdId)).isEmpty();
+        assertThat(file).doesNotExist();
+    }
+
+    private void mockSpeech() {
+        when(speechClient.voices()).thenReturn(List.of(
+                new Voice("en_US-lessac-medium", "en", "en_US", "English", "English", "United States",
+                        "lessac", "medium", List.of(), true, true),
+                new Voice("uk_UA-tetiana-high", "uk", "uk_UA", "Ukrainian", "українська", "Ukraine",
+                        "tetiana", "high", List.of(), true, true)));
+        when(speechClient.synthesize(any(), any(), any())).thenReturn(new SpeechClient.Speech(new byte[]{1, 2, 3}, 2.0));
     }
 
     private Fanfic submitAndAwaitParsed() {

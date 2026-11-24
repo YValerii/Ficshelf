@@ -21,7 +21,7 @@ class ChromeDriverIT {
     @Test
     void startsChromeAndLeavesNoDriverProcessBehindAfterQuit() {
         FfreaderProperties properties = new FfreaderProperties(
-                new FfreaderProperties.Scraper(true, 30, 1), null, null);
+                new FfreaderProperties.Scraper(true, 30, 1), null, null, null, null);
         Set<Long> driversBefore = driverProcesses();
 
         WebDriver driver = new WebDriverFactory(properties).newDriver();

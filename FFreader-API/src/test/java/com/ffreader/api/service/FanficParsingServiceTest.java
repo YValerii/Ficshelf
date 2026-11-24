@@ -11,6 +11,8 @@ import com.ffreader.api.service.scraper.FanficScraperService;
 import com.ffreader.api.service.scraper.ScrapedChapter;
 import com.ffreader.api.service.scraper.ScrapedFanficInfo;
 import com.ffreader.api.service.scraper.WebDriverFactory;
+import com.ffreader.api.service.audio.AudioService;
+import com.ffreader.api.service.translation.TranslationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -57,6 +60,8 @@ class FanficParsingServiceTest {
     @Mock WebDriverFactory webDriverFactory;
     @Mock ExtractionFileService extractionFileService;
     @Mock PdfGeneratorService pdfGeneratorService;
+    @Mock TranslationService translationService;
+    @Mock AudioService audioService;
 
     private final List<WebDriver> drivers = new ArrayList<>();
     private final Fanfic fanfic = new Fanfic();
@@ -79,7 +84,7 @@ class FanficParsingServiceTest {
         });
 
         service = new FanficParsingService(fanficRepository, chapterRepository, scraperService,
-                webDriverFactory, extractionFileService, pdfGeneratorService);
+                webDriverFactory, extractionFileService, pdfGeneratorService, new JobRegistry(), translationService, audioService);
     }
 
     @Test
@@ -437,6 +442,143 @@ class FanficParsingServiceTest {
 
         assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.FAILED);
         assertThat(fanfic.getErrorMessage()).isEqualTo("The story page reported no chapters");
+    }
+
+    // ---- loading missing chapters -----------------------------------------
+
+    @Test
+    void loadMissingFetchesOnlyChaptersNotStoredYet() {
+        when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID))
+                .thenReturn(List.of(storedChapter(1), storedChapter(2)));
+        when(scraperService.fetchInfo(any(), any())).thenReturn(info(4));
+        when(scraperService.fetchChapterContent(any(), any(), anyInt()))
+                .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>new</p>"));
+
+        service.parseAsync(ID, ParseMode.MISSING);
+
+        verify(scraperService, never()).fetchChapterContent(any(), any(), eq(1));
+        verify(scraperService, never()).fetchChapterContent(any(), any(), eq(2));
+        verify(scraperService).fetchChapterContent(any(), any(), eq(3));
+        verify(scraperService).fetchChapterContent(any(), any(), eq(4));
+        verify(chapterRepository, never()).deleteAllInBatch(any());
+        assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.PARSED);
+        assertThat(fanfic.getLoadedChaptersCount()).isEqualTo(4);
+        assertThat(fanfic.getRemoteChaptersCount()).isEqualTo(4);
+    }
+
+    @Test
+    void loadMissingFillsGapsLeftByAnEarlierFailure() {
+        when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID))
+                .thenReturn(List.of(storedChapter(1), storedChapter(3)));
+        when(scraperService.fetchInfo(any(), any())).thenReturn(info(3));
+        when(scraperService.fetchChapterContent(any(), any(), anyInt()))
+                .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>new</p>"));
+
+        service.parseAsync(ID, ParseMode.MISSING);
+
+        verify(scraperService, times(1)).fetchChapterContent(any(), any(), anyInt());
+        verify(scraperService).fetchChapterContent(any(), any(), eq(2));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Chapter>> rendered = ArgumentCaptor.forClass(List.class);
+        verify(pdfGeneratorService).generate(eq(fanfic), rendered.capture());
+        assertThat(rendered.getValue()).extracting(Chapter::getChapterNumber).containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void loadMissingKeepsTheStoredChaptersWhenTheSiteCannotBeReached() {
+        fanfic.setChaptersCount(2);
+        when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID))
+                .thenReturn(List.of(storedChapter(1), storedChapter(2)));
+        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+
+        service.parseAsync(ID, ParseMode.MISSING);
+
+        verify(chapterRepository, never()).deleteAllInBatch(any());
+        assertThat(fanfic.getLoadedChaptersCount()).isEqualTo(2);
+        assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.PARSED_PARTIALLY);
+        assertThat(fanfic.getErrorMessage()).isEqualTo("blocked");
+    }
+
+    @Test
+    void loadMissingDropsChaptersTheAuthorRemoved() {
+        Chapter removed = storedChapter(3);
+        when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID))
+                .thenReturn(List.of(storedChapter(1), storedChapter(2), removed));
+        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+
+        service.parseAsync(ID, ParseMode.MISSING);
+
+        verify(chapterRepository).deleteAllInBatch(List.of(removed));
+        verify(extractionFileService).deleteChapter("3.txt");
+        assertThat(fanfic.getLoadedChaptersCount()).isEqualTo(2);
+        assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.PARSED);
+    }
+
+    @Test
+    void loadMissingRemovesTheOldPdfWhenTheTitleChanged(@TempDir Path dir) throws IOException {
+        Path oldPdf = Files.createFile(dir.resolve("Old title.pdf"));
+        fanfic.setPdfPath(oldPdf.toString());
+        when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID)).thenReturn(List.of(storedChapter(1)));
+        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(pdfGeneratorService.generate(any(), any())).thenReturn(dir.resolve("New title.pdf").toString());
+
+        service.parseAsync(ID, ParseMode.MISSING);
+
+        assertThat(oldPdf).doesNotExist();
+        assertThat(fanfic.getPdfPath()).endsWith("New title.pdf");
+    }
+
+    @Test
+    void reloadingFromScratchResetsTheTranslations() {
+        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+
+        service.parseAsync(ID, ParseMode.FULL);
+
+        verify(translationService).resetForStory(ID);
+    }
+
+    @Test
+    void resumesTranslationsOnceTheStoryIsFree() {
+        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(scraperService.fetchChapterContent(any(), any(), anyInt()))
+                .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
+        doAnswer(call -> {
+            // The story must already be released, or the translations could not reserve it.
+            assertThat(service.tryReserve(ID)).isTrue();
+            service.release(ID);
+            return null;
+        }).when(translationService).resumeForStory(ID);
+
+        service.tryReserve(ID);
+        service.parseAsync(ID, ParseMode.MISSING);
+
+        verify(translationService).resumeForStory(ID);
+        verify(translationService, never()).resetForStory(any());
+    }
+
+    @Test
+    void reportsProgressAfterEachChapter() {
+        List<Integer> progress = new ArrayList<>();
+        when(fanficRepository.save(any())).thenAnswer(call -> {
+            progress.add(call.<Fanfic>getArgument(0).getLoadedChaptersCount());
+            return call.getArgument(0);
+        });
+        when(scraperService.fetchInfo(any(), any())).thenReturn(info(3));
+        when(scraperService.fetchChapterContent(any(), any(), anyInt()))
+                .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>text</p>"));
+
+        service.parseAsync(ID);
+
+        assertThat(progress).containsSubsequence(1, 2, 3);
+    }
+
+    private Chapter storedChapter(int number) {
+        Chapter chapter = new Chapter();
+        chapter.setFanfic(fanfic);
+        chapter.setChapterNumber(number);
+        chapter.setRawHtml("<p>stored " + number + "</p>");
+        chapter.setExtractionFileName(number + ".txt");
+        return chapter;
     }
 
     private ScrapedFanficInfo info(int chapters) {

@@ -1,28 +1,56 @@
 @let story = fanfic();
 
-<article class="card">
+<article class="card" [class.card--busy]="loading()" [attr.aria-busy]="busy()">
   <div class="card__body">
-    <div class="card__heading">
-      <h3 class="card__title">
-        <a [href]="story.sourceUrl" target="_blank" rel="noopener noreferrer">{{ story.title || story.sourceUrl }}</a>
-      </h3>
+    <header class="card__heading">
+      <div class="card__titles">
+        <h3 class="card__title">
+          <a [href]="story.sourceUrl" target="_blank" rel="noopener noreferrer">{{ story.title || story.sourceUrl }}</a>
+        </h3>
+        @if (tags(); as text) {
+          <p class="card__tags">{{ text }}</p>
+        }
+        @if (story.characters) {
+          <p class="card__tags card__tags--characters">{{ story.characters }}</p>
+        }
+      </div>
       <app-status-badge [status]="story.status" />
-    </div>
+    </header>
 
-    @if (tags(); as text) {
-      <p class="card__tags">{{ text }}</p>
-    }
-    @if (story.characters) {
-      <p class="card__tags">{{ story.characters }}</p>
-    }
     @if (story.description) {
       <p class="card__description">{{ story.description }}</p>
     }
     @if (!story.title && story.status === 'PENDING') {
-      <p class="card__description">Waiting for a free worker…</p>
+      <p class="card__description">{{ i18n.t('card.waiting') }}</p>
     }
     @if (!story.title && story.status === 'PARSING') {
-      <p class="card__description">Fetching story details…</p>
+      <p class="card__description">{{ i18n.t('card.fetching') }}</p>
+    }
+
+    @if (progress(); as p) {
+      <div class="card__progress-block">
+        <div class="card__progress-label">
+          <span>{{ i18n.t('card.progress', { current: p.current, total: p.total }) }}</span>
+          <span class="card__progress-percent">{{ p.percent }}%</span>
+        </div>
+        <mat-progress-bar mode="determinate" [value]="p.percent" [attr.aria-label]="i18n.t('card.progressLabel')" />
+      </div>
+    }
+
+    @if (updateBanner(); as banner) {
+      <div class="banner" role="status">
+        <mat-icon aria-hidden="true">{{ banner.icon }}</mat-icon>
+        <span class="banner__text">{{ banner.text }}</span>
+        <span class="banner__action-wrap"
+              [matTooltip]="i18n.t('card.waitForJobs')"
+              [matTooltipDisabled]="!busy() && !translationBusy()">
+          <button matButton="filled" type="button" class="banner__action"
+                  [disabled]="busy() || translationBusy()"
+                  (click)="emit('loadMissing')">
+            {{ banner.action }}
+          </button>
+        </span>
+      </div>
     }
 
     @if (story.errorMessage) {
@@ -32,36 +60,254 @@
       </p>
     }
 
-    <div class="card__footer">
+    @if (story.translations.length > 0) {
+      <div class="translations">
+        <span class="translations__label" id="translations-{{ story.id }}">{{ i18n.t('card.translations') }}</span>
+        <ul class="translations__list" [attr.aria-labelledby]="'translations-' + story.id">
+          @for (translation of story.translations; track translation.language) {
+            <li>
+              <button type="button" class="chip"
+                      [class]="'chip chip--' + translation.status.toLowerCase()"
+                      [class.chip--outdated]="translation.outdated"
+                      [matMenuTriggerFor]="translationMenu"
+                      [matMenuTriggerData]="{ translation }"
+                      [attr.aria-label]="translationLabel(translation)"
+                      [matTooltip]="translation.errorMessage || (translation.outdated ? i18n.t('card.translationOutdated') : '')"
+                      [matTooltipDisabled]="!translation.errorMessage && !translation.outdated">
+                <mat-icon aria-hidden="true" [class.spin]="translation.status === 'TRANSLATING'">
+                  {{ translation.outdated ? 'update' : translationIcon(translation) }}
+                </mat-icon>
+                <span>{{ i18n.languageName(translation.language) }}</span>
+                @if (translationDetail(translation); as detail) {
+                  <span class="chip__detail">{{ detail }}</span>
+                }
+              </button>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+
+    @if (story.audiobooks.length > 0) {
+      <div class="translations">
+        <span class="translations__label" id="audio-{{ story.id }}">{{ i18n.t('card.audiobooks') }}</span>
+        <ul class="translations__list" [attr.aria-labelledby]="'audio-' + story.id">
+          @for (audiobook of story.audiobooks; track audiobook.source) {
+            <li>
+              <button type="button"
+                      [class]="'chip chip--audio chip--' + audiobook.status.toLowerCase()"
+                      [class.chip--outdated]="audiobook.outdated"
+                      [class.chip--now]="player.isCurrent(story.id, audiobook.source)"
+                      [matMenuTriggerFor]="audioMenu"
+                      [matMenuTriggerData]="{ audiobook }"
+                      [attr.aria-label]="audioLabel(audiobook)"
+                      [matTooltip]="audioTooltip(audiobook)"
+                      [matTooltipDisabled]="!audioTooltip(audiobook)">
+                <mat-icon aria-hidden="true" [class.spin]="audiobook.status === 'GENERATING'">{{ audioIcon(audiobook) }}</mat-icon>
+                <span>{{ editionName(audiobook) }}</span>
+                @if (audioDetail(audiobook); as detail) {
+                  <span class="chip__detail">{{ detail }}</span>
+                }
+              </button>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+
+    <footer class="card__footer">
       <ul class="card__stats">
         @if (chapters(); as text) {
           <li><mat-icon aria-hidden="true">menu_book</mat-icon>{{ text }}</li>
         }
         @if (story.words != null) {
-          <li><mat-icon aria-hidden="true">notes</mat-icon>{{ story.words | number }} words</li>
+          <li><mat-icon aria-hidden="true">notes</mat-icon>{{ i18n.t('card.words', { count: story.words }) }}</li>
         }
         @if (story.publishedAt) {
-          <li><mat-icon aria-hidden="true">event</mat-icon>{{ story.publishedAt | date: 'mediumDate' }}</li>
+          <li><mat-icon aria-hidden="true">event</mat-icon>{{ story.publishedAt | date: 'mediumDate' : undefined : i18n.locale() }}</li>
+        }
+        @if (checkedLabel(); as text) {
+          <li [class.card__stat--warn]="!!story.updateCheckError && !story.checkingForUpdates"
+              [matTooltip]="story.updateCheckError ? i18n.t('card.checkFailed', { error: story.updateCheckError }) : ''"
+              [matTooltipDisabled]="!story.updateCheckError">
+            <mat-icon aria-hidden="true" [class.spin]="story.checkingForUpdates">
+              {{ story.checkingForUpdates ? 'sync' : story.updateCheckError ? 'sync_problem' : 'history' }}
+            </mat-icon>
+            {{ text }}
+          </li>
         }
       </ul>
 
       <div class="card__actions">
-        <span [matTooltip]="downloadHint()">
-          <button matButton="tonal" type="button" [disabled]="!story.downloadReady" (click)="download.emit()">
-            <mat-icon aria-hidden="true">download</mat-icon>
-            PDF
+        <button matButton="outlined" type="button"
+                [disabled]="!canTranslate()"
+                (click)="emit('translate')">
+          <mat-icon aria-hidden="true">translate</mat-icon>
+          {{ i18n.t('card.translate') }}
+        </button>
+
+        @if (resumable(); as audiobook) {
+          <button matButton="tonal" type="button" (click)="listen()">
+            <mat-icon aria-hidden="true">{{ isPlayingNow(audiobook) ? 'pause' : 'play_arrow' }}</mat-icon>
+            {{ i18n.t(isPlayingNow(audiobook) ? 'player.pause' : audiobook.lastChapter != null ? 'card.resume' : 'card.listen') }}
           </button>
-        </span>
-        <button matIconButton type="button" class="card__delete"
-                matTooltip="Delete story" aria-label="Delete story"
-                (click)="delete.emit()">
-          <mat-icon aria-hidden="true">delete_outline</mat-icon>
+        } @else {
+          <button matButton="outlined" type="button"
+                  [disabled]="!canNarrate()"
+                  (click)="emitAudio('audio')">
+            <mat-icon aria-hidden="true">headphones</mat-icon>
+            {{ i18n.t('card.audio') }}
+          </button>
+        }
+
+        @let downloadFiles = files();
+        @if (downloadFiles.length > 1) {
+          <button matButton="filled" type="button" [matMenuTriggerFor]="downloadMenu">
+            <mat-icon aria-hidden="true">download</mat-icon>
+            {{ i18n.t('card.download') }}
+            <mat-icon iconPositionEnd aria-hidden="true">arrow_drop_down</mat-icon>
+          </button>
+        } @else if (downloadFiles.length === 1) {
+          <a matButton="filled" [href]="downloadFiles[0].url" download>
+            <mat-icon aria-hidden="true">download</mat-icon>
+            {{ i18n.t('card.download') }}
+          </a>
+        } @else {
+          <span [matTooltip]="i18n.t('card.downloadNotReady')">
+            <button matButton="filled" type="button" disabled>
+              <mat-icon aria-hidden="true">download</mat-icon>
+              {{ i18n.t('card.download') }}
+            </button>
+          </span>
+        }
+
+        <button matIconButton type="button" class="card__more"
+                [matMenuTriggerFor]="moreMenu"
+                [matTooltip]="i18n.t('card.more')"
+                [attr.aria-label]="i18n.t('card.more')">
+          <mat-icon aria-hidden="true">more_vert</mat-icon>
         </button>
       </div>
-    </div>
+    </footer>
   </div>
 
-  @if (story.status === 'PARSING') {
-    <mat-progress-bar class="card__progress" mode="indeterminate" aria-label="Parsing story" />
+  @if (story.status === 'PENDING' || (story.status === 'PARSING' && !progress())) {
+    <mat-progress-bar class="card__edge-progress" mode="indeterminate" [attr.aria-label]="i18n.t('card.progressLabel')" />
   }
 </article>
+
+<mat-menu #downloadMenu="matMenu" xPosition="before">
+  @for (file of files(); track file.url) {
+    <a mat-menu-item [href]="file.url" download>
+      <mat-icon aria-hidden="true">{{ file.icon }}</mat-icon>
+      <span>{{ file.label }}</span>
+    </a>
+  }
+  <mat-divider />
+  <a mat-menu-item [href]="downloadAllUrl()" download>
+    <mat-icon aria-hidden="true">folder_zip</mat-icon>
+    <span>{{ i18n.t('card.downloadAll') }}</span>
+  </a>
+</mat-menu>
+
+<mat-menu #moreMenu="matMenu" xPosition="before">
+  <button mat-menu-item type="button" [disabled]="busy() || translationBusy()" (click)="emit('checkUpdates')">
+    <mat-icon aria-hidden="true">sync</mat-icon>
+    <span>{{ i18n.t('card.checkUpdates') }}</span>
+  </button>
+  <button mat-menu-item type="button" [disabled]="busy() || translationBusy()" (click)="emit('reload')">
+    <mat-icon aria-hidden="true">restart_alt</mat-icon>
+    <span>{{ i18n.t('card.reload') }}</span>
+  </button>
+  <button mat-menu-item type="button" [disabled]="!canNarrate()" (click)="emitAudio('audio')">
+    <mat-icon aria-hidden="true">record_voice_over</mat-icon>
+    <span>{{ i18n.t('card.createAudio') }}</span>
+  </button>
+  <a mat-menu-item [href]="fanfic().sourceUrl" target="_blank" rel="noopener noreferrer">
+    <mat-icon aria-hidden="true">open_in_new</mat-icon>
+    <span>{{ i18n.t('card.openSource') }}</span>
+  </a>
+  <mat-divider />
+  <button mat-menu-item type="button" class="menu-item--danger" (click)="emit('delete')">
+    <mat-icon aria-hidden="true">delete</mat-icon>
+    <span>{{ i18n.t('card.delete') }}</span>
+  </button>
+</mat-menu>
+
+<mat-menu #translationMenu="matMenu">
+  <ng-template matMenuContent let-translation="translation">
+    @if (translation.downloadReady) {
+      <a mat-menu-item [href]="translationDownloadUrl(translation)" download>
+        <mat-icon aria-hidden="true">download</mat-icon>
+        <span>{{ i18n.t('card.translationDownload') }}</span>
+      </a>
+    }
+    @if (translation.outdated) {
+      <button mat-menu-item type="button" [disabled]="busy()" (click)="emit('translateLanguage', translation.language)">
+        <mat-icon aria-hidden="true">update</mat-icon>
+        <span>{{ i18n.t('card.translationUpdate') }}</span>
+      </button>
+    } @else if (translation.status === 'FAILED' || translation.status === 'TRANSLATED_PARTIALLY') {
+      <button mat-menu-item type="button" [disabled]="busy()" (click)="emit('translateLanguage', translation.language)">
+        <mat-icon aria-hidden="true">refresh</mat-icon>
+        <span>{{ i18n.t('card.translationRetry') }}</span>
+      </button>
+    }
+    <button mat-menu-item type="button" class="menu-item--danger"
+            [disabled]="isRunning(translation)"
+            (click)="emit('deleteTranslation', translation.language)">
+      <mat-icon aria-hidden="true">delete</mat-icon>
+      <span>{{ i18n.t('card.translationDelete') }}</span>
+    </button>
+  </ng-template>
+</mat-menu>
+
+<mat-menu #audioMenu="matMenu">
+  <ng-template matMenuContent let-audiobook="audiobook">
+    @if (isPlayable(audiobook)) {
+      @if (isPlayingNow(audiobook)) {
+        <button mat-menu-item type="button" (click)="player.pause()">
+          <mat-icon aria-hidden="true">pause</mat-icon>
+          <span>{{ i18n.t('player.pause') }}</span>
+        </button>
+      } @else {
+        <button mat-menu-item type="button" (click)="play(audiobook)">
+          <mat-icon aria-hidden="true">play_arrow</mat-icon>
+          <span>{{ i18n.t(audiobook.lastChapter != null ? 'card.resume' : 'card.listen') }}</span>
+        </button>
+      }
+      @if (audiobook.lastChapter != null) {
+        <button mat-menu-item type="button" (click)="play(audiobook, true)">
+          <mat-icon aria-hidden="true">replay</mat-icon>
+          <span>{{ i18n.t('card.listenFromStart') }}</span>
+        </button>
+      }
+      <a mat-menu-item [href]="audioDownloadUrl(audiobook)" download>
+        <mat-icon aria-hidden="true">download</mat-icon>
+        <span>{{ i18n.t('card.audioDownload') }}</span>
+      </a>
+    }
+    @if (audiobook.outdated) {
+      <button mat-menu-item type="button" [disabled]="busy()" (click)="emitAudio('regenerateAudio', audiobook.source)">
+        <mat-icon aria-hidden="true">update</mat-icon>
+        <span>{{ i18n.t('card.audioUpdate') }}</span>
+      </button>
+    } @else if (audiobook.status === 'FAILED' || audiobook.status === 'READY_PARTIALLY') {
+      <button mat-menu-item type="button" [disabled]="busy()" (click)="emitAudio('regenerateAudio', audiobook.source)">
+        <mat-icon aria-hidden="true">refresh</mat-icon>
+        <span>{{ i18n.t('card.translationRetry') }}</span>
+      </button>
+    }
+    <button mat-menu-item type="button" [disabled]="isAudioRunning(audiobook)" (click)="emitAudio('audio', audiobook.source)">
+      <mat-icon aria-hidden="true">record_voice_over</mat-icon>
+      <span>{{ i18n.t('card.audioVoice') }}</span>
+    </button>
+    <mat-divider />
+    <button mat-menu-item type="button" class="menu-item--danger"
+            [disabled]="isAudioRunning(audiobook)"
+            (click)="emitAudio('deleteAudio', audiobook.source)">
+      <mat-icon aria-hidden="true">delete</mat-icon>
+      <span>{{ i18n.t('card.audioDelete') }}</span>
+    </button>
+  </ng-template>
+</mat-menu>

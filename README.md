@@ -2,7 +2,10 @@
 
 FFreader turns [fanfiction.net](https://www.fanfiction.net) stories into downloadable PDFs.
 Paste a story link into the web UI and the backend scrapes every chapter in the background,
-stores the story in PostgreSQL and builds a single readable PDF.
+stores the story in PostgreSQL and builds a single readable PDF. Stories can be kept up to date as
+authors publish new chapters, translated into other languages with their own PDF, and narrated as
+audiobooks you can listen to in the browser or download as MP3s. The interface is available in
+English and Ukrainian.
 
 ## Repository layout
 
@@ -10,6 +13,7 @@ stores the story in PostgreSQL and builds a single readable PDF.
 |------|-------------|-------|
 | [`FFreader-API/`](FFreader-API) | REST API, scraper and PDF generator | Java 25, Spring Boot 4.1, Selenium, jsoup, PDFBox, Flyway |
 | [`FFreader-UI/`](FFreader-UI) | Web interface | Angular 22, Angular Material |
+| [`FFreader-TTS/`](FFreader-TTS) | Speech service that narrates audiobooks | Python 3.12, [Piper](https://github.com/OHF-Voice/piper1-gpl), LAME |
 
 ## How it works
 
@@ -32,6 +36,83 @@ Browser (Angular, :4200) --REST--> API (Spring Boot, :8080) --> PostgreSQL (:543
 
 Submitting a story that already exists parses it again and replaces its chapters and PDF. If that
 story is still being parsed, the request returns its current state and no second job starts.
+
+### Updates
+
+Every 6 hours, and whenever you click **Check for new chapters**, the API reads each loaded story's
+first page and stores the chapter count the site reports. When it has grown, the story card offers
+**Download new chapters**, which fetches only the missing chapters and rebuilds the PDF; the old PDF
+stays downloadable until the new one replaces it. The same action fills in chapters that failed to
+load before. **Reload from scratch** deletes the chapters and PDF and loads the whole story again.
+
+Jobs live in memory, so stories and translations interrupted by a restart are resumed when the API
+starts again; stories continue with their missing chapters.
+
+### Translations
+
+**Translate** on a story card picks a target language. The chapters are converted to plain text,
+sent to the translation service paragraph by paragraph in batches, and stored, so a story that gains
+chapters only needs the new ones translated; with `auto-update` on, that happens by itself after the
+new chapters load. Each translation gets its own PDF, and **Download → All files (ZIP)** bundles the
+original with every translation.
+
+Two free services are supported:
+
+| Provider | Setup | Notes |
+|----------|-------|-------|
+| [LibreTranslate](https://github.com/LibreTranslate/LibreTranslate) (default) | Runs in Docker Compose as `libretranslate` | Open source, no key or quota. The first start downloads the language models, a few GB, which takes a while; translations requested before then fail and can be retried |
+| [DeepL API Free](https://www.deepl.com/pro-api) | Set `FFREADER_TRANSLATION_PROVIDER=deepl` and `DEEPL_API_KEY` | Better quality; 500,000 characters a month free |
+
+When the API runs outside Docker during local development, start the translator on its own with
+`docker compose up -d libretranslate`; it listens on `127.0.0.1:5000` (change with
+`FFREADER_LT_PORT`). Follow `docker compose logs -f libretranslate` until it reports that it is
+running, then press **Try again** on a failed translation.
+
+The translate dialog offers only the languages LibreTranslate has installed. If some are missing,
+usually because its first download was interrupted (it doesn't resume one on restart), install them
+by hand; this downloads only what is missing:
+
+```bash
+docker compose exec libretranslate ./venv/bin/python scripts/install_models.py \
+  --load_only_lang_codes en,uk,pl,de,fr,es,it,pt,cs,nl,tr,ru,ja,ko
+docker compose restart libretranslate
+```
+
+Chrome's built-in page translation can't be used: it isn't exposed to WebDriver and doesn't run in
+headless Chrome. Google's unofficial free endpoint rejects automated server traffic, so it isn't
+offered either.
+
+A translation never runs while its story is being loaded, checked or deleted; one requested
+meanwhile is queued and starts afterwards. Several languages of one story can run at once.
+
+### Audiobooks
+
+**Audio** on a story's card narrates the original or any translation with a neural voice. The
+speech service (`tts` in Docker Compose) runs [Piper](https://github.com/OHF-Voice/piper1-gpl)
+on your machine, offline; it offers about 180 voices in 40+ languages, and the dialog lists the
+ones for the chosen text, with a recommended voice preselected and a sample to listen to. Each voice
+is downloaded (60–110 MB) the first time it is used and kept in the `ttsvoices` volume.
+
+Chapters are narrated one by one into an MP3 file each (mono, 48 kbps, about 21 MB an hour), and can
+be played as soon as each is ready. On a normal CPU a medium-quality voice narrates about 35 times
+faster than real time, a high-quality one about 6 times. When a story or translation gains chapters,
+a finished audiobook narrates them too. Choosing another voice narrates the whole book again.
+
+The player stays docked at the bottom of the page while you browse:
+
+- Play, pause, back 10 s and forward 30 s, previous and next chapter, and a seek bar
+- Speed from 0.75× to 3× without changing the pitch; each book keeps its own speed
+- The listening position is saved on the server, so **Resume** continues where you stopped, on any
+  device; it is also shown on the story's card
+- Plays the next chapter automatically, and waits for chapters that are still being narrated
+- Sleep timer: after 5–60 minutes, with a fade-out, or at the end of the chapter
+- Chapter list with each chapter's length and an MP3 download; **Download all chapters (ZIP)** adds
+  an `.m3u` playlist for other players
+- Lock-screen, notification and headset controls (Media Session)
+- Keyboard: Space or K play and pause, ← → or J L skip, P N change chapter, `[` `]` change speed, M mutes
+
+Audiobooks also appear in the card's **Download** menu. Narration runs beside translations, but like
+them it holds back loading or reloading the story until it finishes.
 
 ### Story statuses
 
@@ -57,6 +138,11 @@ Run `sh deploy.sh` again to rebuild everything and restart the containers. Stori
 but a restart interrupts any story that is being parsed. Add `--local` to also build on your machine
 and run the API unit tests, which needs JDK 25 and a supported Node version.
 
+On Windows, with Docker Desktop running, use `deploy.cmd` instead: double-click it, or run it from a
+terminal. It does the same through PowerShell (`deploy.ps1`), without changing the execution policy;
+add `-Local` for the local build and tests. From PowerShell you can also run `.\deploy.ps1` directly
+if your execution policy allows scripts.
+
 If the project is already cloned, `docker compose up --build -d` from the repository root also starts
 it.
 
@@ -69,7 +155,7 @@ published, on `127.0.0.1:5432` only, for local development.
 | `docker compose ps` | Show service status |
 | `docker compose logs -f api` | Follow the API logs |
 | `docker compose down` | Stop everything and keep your stories |
-| `docker compose down -v` | Stop everything and **delete all stories and PDFs** |
+| `docker compose down -v` | Stop everything and **delete all stories, PDFs, audiobooks and downloaded models** |
 
 To rebuild after changing the code, run `docker compose up --build -d` again.
 
@@ -81,6 +167,7 @@ Compose reads these optional settings from the environment or a `.env` file next
 | `FFREADER_PORT` | `8081` | Port the app is available on |
 | `FFREADER_DB_PORT` | `5432` | Port PostgreSQL is published on, on this machine only |
 | `POSTGRES_PASSWORD` | `ffreader` | Database password; only takes effect when the database is first created |
+| `FFREADER_TTS_PORT` | `5002` | Port the speech service is published on, on this machine only |
 
 The API image runs Google Chrome, which is only published for Linux on amd64. On ARM machines it
 runs under emulation, which hasn't been tested.
@@ -116,6 +203,13 @@ docker compose up -d postgres
 This starts PostgreSQL on `localhost:5432` with database, user and password all set to `ffreader`.
 The API creates the schema itself through Flyway when it starts. Give the database a few seconds on
 its first run before starting the API.
+
+For translations and audiobooks, also start the translator and the speech service; they listen on
+`127.0.0.1:5000` and `127.0.0.1:5002`:
+
+```bash
+docker compose up -d libretranslate tts
+```
 
 **2. Start the API**
 
@@ -191,7 +285,35 @@ nothing useful yet.
 | `GET` | `/api/fanfics?page=&size=` | List stories, newest first (default page size 10) | `200` |
 | `GET` | `/api/fanfics/{id}` | Get one story and its status | `200`, `404` |
 | `GET` | `/api/fanfics/{id}/download` | Download the PDF | `200`, `404`, `409` not ready |
-| `DELETE` | `/api/fanfics/{id}` | Delete a story with its chapters, extraction files and PDF | `204`, `404`, `409` still parsing |
+| `DELETE` | `/api/fanfics/{id}` | Delete a story with its chapters, extraction files, translations and PDFs | `204`, `404`, `409` busy |
+| `POST` | `/api/fanfics/{id}/update` | Load only missing chapters, such as newly published ones | `202`, `404`, `409` busy |
+| `POST` | `/api/fanfics/{id}/reload` | Delete the chapters and PDF and load the whole story again | `202`, `404`, `409` busy |
+| `POST` | `/api/fanfics/{id}/check-updates` | Check the site for new chapters, in the background | `202`, `404`, `409` busy |
+| `POST` | `/api/fanfics/check-updates` | Check every loaded story, in the background | `202` |
+| `GET` | `/api/fanfics/{id}/download/all` | ZIP of the original PDF and every finished translation | `200`, `404`, `409` nothing ready |
+| `GET` | `/api/translations/languages` | Target languages on offer, as ISO 639-1 codes | `200` |
+| `GET` | `/api/fanfics/{id}/translations` | List a story's translations | `200`, `404` |
+| `POST` | `/api/fanfics/{id}/translations` | Translate; body: `{ "language": "uk" }`. For an existing language, translates only new chapters | `202`, `400` unsupported language, `404`, `409` nothing loaded |
+| `GET` | `/api/fanfics/{id}/translations/{lang}/download` | Download a translated PDF | `200`, `404`, `409` not ready |
+| `DELETE` | `/api/fanfics/{id}/translations/{lang}` | Delete a translation and its PDF | `204`, `404`, `409` in progress |
+
+Story responses include `newChaptersCount`, `missingChaptersCount`, `lastCheckedAt`,
+`checkingForUpdates`, a `translations` array with each language's status and progress, and an
+`audiobooks` array with each audiobook's status, progress, voice and listening position.
+
+Audiobooks are addressed by their source: `original`, or a translation's language code.
+
+| Method | Path | Description | Responses |
+|--------|------|-------------|-----------|
+| `GET` | `/api/audio/voices` | Voices of the speech service | `200`, `503` not running |
+| `GET` | `/api/audio/voices/{voice}/sample?speaker=` | A short MP3 sample of a voice | `200`, `404`, `503` |
+| `GET` | `/api/fanfics/{id}/audio` | List a story's audiobooks | `200`, `404` |
+| `POST` | `/api/fanfics/{id}/audio` | Narrate; body: `{ "source": "original", "voice": "en_US-lessac-medium", "speaker": null }`. Voice defaults to the language's recommended one; for an existing audiobook with the same voice, narrates only missing chapters | `202`, `400` unknown voice or source, `404`, `409` no text or busy |
+| `GET` | `/api/fanfics/{id}/audio/{source}` | An audiobook with its chapters | `200`, `404` |
+| `DELETE` | `/api/fanfics/{id}/audio/{source}` | Delete an audiobook and its MP3s | `204`, `404`, `409` in progress |
+| `GET` | `/api/fanfics/{id}/audio/{source}/chapters/{n}` | A chapter's MP3; supports `Range` for seeking; `?download=true` saves it | `200`, `206`, `404` |
+| `GET` | `/api/fanfics/{id}/audio/{source}/download` | ZIP of every narrated chapter with an `.m3u` playlist | `200`, `404`, `409` nothing narrated |
+| `PUT` | `/api/fanfics/{id}/audio/{source}/position` | Save the listening position; body: `{ "chapter": 3, "positionSeconds": 812.4, "playbackRate": 1.25 }` | `204`, `400`, `404` |
 
 Errors are returned as JSON with `timestamp`, `status`, `error` and `message` fields.
 
@@ -214,6 +336,20 @@ with an environment variable.
 | `ffreader.storage.pdf-dir` | `FFREADER_STORAGE_PDFDIR` | `/tmp/ffreader/pdfs` | Generated PDFs |
 | `ffreader.cors.allowed-origins` | `FFREADER_CORS_ALLOWEDORIGINS` | `http://localhost:4200` | Comma-separated list of allowed origins |
 
+| `ffreader.updates.enabled` | `FFREADER_UPDATES_ENABLED` | `true` | Check stories for new chapters in the background |
+| `ffreader.updates.check-interval` | `FFREADER_UPDATES_CHECKINTERVAL` | `PT6H` | Time between background checks (ISO-8601) |
+| `ffreader.translation.provider` | `FFREADER_TRANSLATION_PROVIDER` | `libretranslate` | `libretranslate` or `deepl` |
+| `ffreader.translation.libretranslate-url` | `FFREADER_TRANSLATION_LIBRETRANSLATEURL` | `http://localhost:5000` | LibreTranslate address |
+| `ffreader.translation.deepl-api-key` | `FFREADER_TRANSLATION_DEEPLAPIKEY` | | DeepL key; Compose passes `DEEPL_API_KEY` |
+| `ffreader.translation.languages` | `FFREADER_TRANSLATION_LANGUAGES` | `en,uk,pl,de,fr,es,it,pt,cs,nl,tr,ru,ja,ko` | Target languages offered; keep in step with `LT_LOAD_ONLY` in Compose |
+| `ffreader.translation.pool-size` | `FFREADER_TRANSLATION_POOLSIZE` | `2` | Translations that run at the same time |
+| `ffreader.translation.auto-update` | `FFREADER_TRANSLATION_AUTOUPDATE` | `true` | Translate new chapters after a story gains them |
+| `ffreader.audio.tts-url` | `FFREADER_AUDIO_TTSURL` | `http://localhost:5002` | Speech service address |
+| `ffreader.audio.dir` | `FFREADER_AUDIO_DIR` | `/tmp/ffreader/audio` | Narrated MP3s |
+| `ffreader.audio.pool-size` | `FFREADER_AUDIO_POOLSIZE` | `1` | Audiobooks narrated at the same time; narration is CPU-heavy |
+| `ffreader.audio.max-chunk-chars` | `FFREADER_AUDIO_MAXCHUNKCHARS` | `1500` | Text sent to the speech service per request |
+| `ffreader.audio.auto-update` | `FFREADER_AUDIO_AUTOUPDATE` | `true` | Narrate new chapters after a story or translation gains them |
+
 On Windows, `/tmp/...` resolves against the current drive, for example `E:\tmp\ffreader`.
 
 ## PDF text support
@@ -230,4 +366,6 @@ Noto Sans KR (Korean). The large fonts are only read when a story needs them. Th
   shaped or reordered, so they will not read correctly.
 - **Scraping depends on the site.** Bot protection or markup changes on fanfiction.net can make
   jobs end as `FAILED` or `PARSED_PARTIALLY`.
+- **Machine translation quality varies.** LibreTranslate is noticeably weaker than DeepL, and
+  translated PDFs use the same fonts, so the limits above apply to the target language too.
 - **There is no authentication.** Run it locally only.

@@ -10,6 +10,8 @@ import com.ffreader.api.exception.PdfNotReadyException;
 import com.ffreader.api.repository.ChapterRepository;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.service.scraper.FanficUrl;
+import com.ffreader.api.service.audio.AudioService;
+import com.ffreader.api.service.translation.TranslationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.core.task.TaskRejectedException;
@@ -20,6 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Slf4j
@@ -30,15 +34,21 @@ public class FanficService {
     private final ChapterRepository chapterRepository;
     private final ExtractionFileService extractionFileService;
     private final FanficParsingService parsingService;
+    private final TranslationService translationService;
+    private final AudioService audioService;
 
     public FanficService(FanficRepository fanficRepository,
                           ChapterRepository chapterRepository,
                           ExtractionFileService extractionFileService,
-                          FanficParsingService parsingService) {
+                          FanficParsingService parsingService,
+                          TranslationService translationService,
+                          AudioService audioService) {
         this.fanficRepository = fanficRepository;
         this.chapterRepository = chapterRepository;
         this.extractionFileService = extractionFileService;
         this.parsingService = parsingService;
+        this.translationService = translationService;
+        this.audioService = audioService;
     }
 
     public Fanfic create(CreateFanficRequest request) {
@@ -62,6 +72,35 @@ public class FanficService {
             return saved;
         } catch (RuntimeException e) {
             parsingService.release(existing.getId());
+            throw e;
+        }
+    }
+
+    /** Loads only the chapters that are missing: new ones the author published, or ones that failed before. */
+    public Fanfic loadMissing(UUID id) {
+        return requeue(id, ParseMode.MISSING);
+    }
+
+    /** Deletes every chapter, the PDF and the translated text, then loads the whole story again. */
+    public Fanfic reload(UUID id) {
+        return requeue(id, ParseMode.FULL);
+    }
+
+    private Fanfic requeue(UUID id, ParseMode mode) {
+        Fanfic fanfic = get(id);
+        if (!parsingService.tryReserve(id)) {
+            throw new FanficBusyException("Fanfic " + id
+                    + " is being loaded, checked or translated. Try again when it has finished.");
+        }
+        log.info("Re-queuing fanfic {} ({})", fanfic.getExternalId(), mode);
+        try {
+            fanfic.setStatus(FanficStatus.PENDING);
+            fanfic.setErrorMessage(null);
+            Fanfic saved = fanficRepository.save(fanfic);
+            parsingService.parseAsync(saved.getId(), mode);
+            return saved;
+        } catch (RuntimeException e) {
+            parsingService.release(id);
             throw e;
         }
     }
@@ -111,6 +150,9 @@ public class FanficService {
                 extractionFileService.deleteChapter(chapter.getExtractionFileName());
             }
 
+            translationService.deleteFilesForStory(id);
+            audioService.deleteFilesForStory(id);
+
             if (fanfic.getPdfPath() != null) {
                 try {
                     Files.deleteIfExists(Path.of(fanfic.getPdfPath()));
@@ -128,7 +170,8 @@ public class FanficService {
     @Transactional(readOnly = true)
     public Path getPdfPath(UUID id) {
         Fanfic fanfic = get(id);
-        if ((fanfic.getStatus() != FanficStatus.PARSED && fanfic.getStatus() != FanficStatus.PARSED_PARTIALLY) || fanfic.getPdfPath() == null) {
+        // While missing chapters load, the previous PDF stays downloadable until the new one replaces it.
+        if (fanfic.getStatus() == FanficStatus.FAILED || fanfic.getPdfPath() == null) {
             throw new PdfNotReadyException(id);
         }
         Path path = Path.of(fanfic.getPdfPath());
@@ -136,5 +179,36 @@ public class FanficService {
             throw new PdfNotReadyException(id);
         }
         return path;
+    }
+
+    /** A PDF on disk and the name to offer it under. */
+    public record DownloadableFile(String name, Path path) {
+    }
+
+    /** The story's PDF and every translated one that is ready, for downloading them together. */
+    @Transactional(readOnly = true)
+    public List<DownloadableFile> downloadableFiles(UUID id) {
+        Fanfic fanfic = get(id);
+        String baseName = toDownloadName(fanfic.getTitle() != null ? fanfic.getTitle() : fanfic.getExternalId());
+        List<DownloadableFile> files = new ArrayList<>();
+        try {
+            files.add(new DownloadableFile(baseName + ".pdf", getPdfPath(id)));
+        } catch (PdfNotReadyException e) {
+            // Only the translations, then.
+        }
+        translationService.withPdf(id).forEach(t -> files.add(new DownloadableFile(
+                baseName + " [" + t.getLanguage() + "].pdf", Path.of(t.getPdfPath()))));
+        if (files.isEmpty()) {
+            throw new PdfNotReadyException(id);
+        }
+        return files;
+    }
+
+    public static String toDownloadName(String title) {
+        if (title == null || title.isBlank()) {
+            return "story";
+        }
+        String safe = title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}\\p{Cs}]+", "_").strip();
+        return safe.length() > 100 ? safe.substring(0, 100).strip() : safe;
     }
 }

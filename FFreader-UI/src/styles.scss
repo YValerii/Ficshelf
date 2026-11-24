@@ -68,3 +68,10 @@ button:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+// The audio player's chapter list: the menu panel lives in the overlay, outside the component.
+.mat-mdc-menu-panel.player-menu--chapters {
+  max-width: min(420px, calc(100vw - 32px));
+  max-height: min(440px, 60vh);
+  min-width: 300px;
+}

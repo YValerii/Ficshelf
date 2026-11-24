@@ -2,7 +2,9 @@ package com.ffreader.api.service.pdf;
 
 import com.ffreader.api.config.FfreaderProperties;
 import com.ffreader.api.domain.Chapter;
+import com.ffreader.api.domain.ChapterTranslation;
 import com.ffreader.api.domain.Fanfic;
+import com.ffreader.api.domain.FanficTranslation;
 import com.ffreader.api.exception.FanficScrapeException;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -33,7 +35,7 @@ class PdfGeneratorServiceTest {
     @BeforeEach
     void setUp() {
         FfreaderProperties properties = new FfreaderProperties(
-                null, null, new FfreaderProperties.Storage(pdfDir.toString(), pdfDir.toString()));
+                null, null, new FfreaderProperties.Storage(pdfDir.toString(), pdfDir.toString()), null, null);
         service = new PdfGeneratorService(new HtmlToTextConverter(), properties);
     }
 
@@ -195,7 +197,7 @@ class PdfGeneratorServiceTest {
     void failsClearlyWhenTheDirectoryCannotBeCreated() throws IOException {
         Path file = Files.createFile(pdfDir.resolve("occupied"));
         FfreaderProperties properties = new FfreaderProperties(
-                null, null, new FfreaderProperties.Storage(null, file.resolve("sub").toString()));
+                null, null, new FfreaderProperties.Storage(null, file.resolve("sub").toString()), null, null);
 
         assertThatThrownBy(() -> new PdfGeneratorService(new HtmlToTextConverter(), properties))
                 .isInstanceOf(FanficScrapeException.class)
@@ -243,6 +245,54 @@ class PdfGeneratorServiceTest {
 
         assertThat(new File(service.generate(fanfic, List.of())).getName())
                 .isEqualTo("你好".repeat(10) + " " + fanfic.getId() + ".pdf");
+    }
+
+    @Test
+    void rendersATranslationWithItsOwnTitleAndChapterLabel() throws IOException {
+        Fanfic fanfic = fanfic("For Her");
+        FanficTranslation translation = new FanficTranslation(fanfic.getId(), "uk");
+        translation.setTitle("Для неї");
+        translation.setChapterLabel("Розділ");
+        translation.setDescription("Опис");
+
+        File pdf = new File(service.generateTranslation(fanfic, translation, List.of(
+                new ChapterTranslation(translation.getId(), 1, "Перший абзац.\n\nДругий абзац."),
+                new ChapterTranslation(translation.getId(), 2, "Ще текст."))));
+
+        assertThat(pdf.getName()).isEqualTo("For Her [uk] " + fanfic.getId() + ".pdf");
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            assertThat(document.getNumberOfPages()).isEqualTo(3);
+            assertThat(new PDFTextStripper().getText(document)).containsSubsequence(
+                    "Для неї", "UK", "Опис", "Розділ 1", "Перший абзац.", "Другий абзац.", "Розділ 2", "Ще текст.");
+        }
+    }
+
+    @Test
+    void fallsBackToTheOriginalTitleAndEnglishLabel() throws IOException {
+        Fanfic fanfic = fanfic("For Her");
+        FanficTranslation translation = new FanficTranslation(fanfic.getId(), "de");
+
+        File pdf = new File(service.generateTranslation(fanfic, translation,
+                List.of(new ChapterTranslation(translation.getId(), 1, "Text"))));
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            assertThat(new PDFTextStripper().getText(document)).contains("For Her", "Chapter 1");
+        }
+    }
+
+    @Test
+    void replacesAnExistingPdfAndLeavesNoTemporaryFiles() throws IOException {
+        Fanfic fanfic = fanfic("Title");
+        String first = service.generate(fanfic, List.of(chapter(1, "<p>old</p>")));
+        String second = service.generate(fanfic, List.of(chapter(1, "<p>new</p>")));
+
+        assertThat(second).isEqualTo(first);
+        try (PDDocument document = Loader.loadPDF(new File(second))) {
+            assertThat(new PDFTextStripper().getText(document)).contains("new").doesNotContain("old");
+        }
+        try (var files = Files.list(pdfDir)) {
+            assertThat(files.map(p -> p.getFileName().toString())).noneMatch(name -> name.endsWith(".tmp"));
+        }
     }
 
     private static Fanfic fanfic(String title) {
