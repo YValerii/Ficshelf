@@ -4,6 +4,7 @@ import com.ffreader.api.domain.Audiobook;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
 import com.ffreader.api.domain.FanficTranslation;
+import com.ffreader.api.domain.ReadingPosition;
 
 import java.time.Instant;
 import java.util.List;
@@ -44,7 +45,8 @@ public record FanficResponse(
         String updateCheckError,
         boolean checkingForUpdates,
         List<TranslationResponse> translations,
-        List<AudiobookResponse> audiobooks
+        List<AudiobookResponse> audiobooks,
+        List<ReadingPositionResponse> readingPositions
 ) {
     public static FanficResponse from(Fanfic f) {
         return from(f, List.of(), false);
@@ -56,6 +58,11 @@ public record FanficResponse(
 
     public static FanficResponse from(Fanfic f, List<FanficTranslation> translations, List<Audiobook> audiobooks,
                                       boolean checkingForUpdates) {
+        return from(f, translations, audiobooks, List.of(), checkingForUpdates);
+    }
+
+    public static FanficResponse from(Fanfic f, List<FanficTranslation> translations, List<Audiobook> audiobooks,
+                                      List<ReadingPosition> readingPositions, boolean checkingForUpdates) {
         int known = f.getChaptersCount() != null ? f.getChaptersCount() : 0;
         int remote = f.getRemoteChaptersCount() != null ? f.getRemoteChaptersCount() : known;
         int loaded = f.getLoadedChaptersCount() != null ? f.getLoadedChaptersCount() : 0;
@@ -89,7 +96,8 @@ public record FanficResponse(
                 f.getUpdateCheckError(),
                 checkingForUpdates,
                 translations.stream().map(t -> TranslationResponse.from(t, f.getLoadedChaptersCount())).toList(),
-                audiobooks.stream().map(a -> AudiobookResponse.from(a, a.textChapters(loaded, translations))).toList()
+                audiobooks.stream().map(a -> AudiobookResponse.from(a, a.textChapters(loaded, translations))).toList(),
+                readingPositions.stream().map(ReadingPositionResponse::from).toList()
         );
     }
 }

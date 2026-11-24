@@ -1,0 +1,150 @@
+@if (target(); as t) {
+  <div class="reader" role="dialog" aria-modal="true" [attr.aria-label]="i18n.t('reader.region')">
+    <header class="reader__bar">
+      <button matIconButton type="button"
+              [matTooltip]="i18n.t('reader.close')" [attr.aria-label]="i18n.t('reader.close')"
+              (click)="close()">
+        <mat-icon aria-hidden="true">arrow_back</mat-icon>
+      </button>
+
+      <div class="reader__titles">
+        <p class="reader__title">{{ book()?.title || t.fanfic.title || t.fanfic.sourceUrl }}</p>
+        <p class="reader__subtitle">
+          @if (chapter(); as c) {
+            {{ c.heading }} · {{ chapterIndex() + 1 }}/{{ book()?.chapters?.length }} · {{ editionLabel() }}
+          } @else {
+            {{ editionLabel() }}
+          }
+        </p>
+      </div>
+
+      @if (audiobook()) {
+        <button matIconButton type="button"
+                [matTooltip]="i18n.t('reader.listen')" [attr.aria-label]="i18n.t('reader.listen')"
+                (click)="listen()">
+          <mat-icon aria-hidden="true">headphones</mat-icon>
+        </button>
+      }
+      <button matIconButton type="button" [disabled]="!book()?.chapters?.length"
+              [matMenuTriggerFor]="contentsMenu"
+              [matTooltip]="i18n.t('reader.contents')" [attr.aria-label]="i18n.t('reader.contents')">
+        <mat-icon aria-hidden="true">toc</mat-icon>
+      </button>
+      <button matIconButton type="button"
+              [matMenuTriggerFor]="appearanceMenu"
+              [matTooltip]="i18n.t('reader.appearance')" [attr.aria-label]="i18n.t('reader.appearance')">
+        <mat-icon aria-hidden="true">format_size</mat-icon>
+      </button>
+    </header>
+
+    <mat-progress-bar class="reader__progress" mode="determinate" [value]="progress() * 100"
+                      [attr.aria-label]="i18n.t('reader.progress', { percent: percent(progress()) })" />
+
+    <div #scroller class="reader__scroller" tabindex="-1" (scroll)="onScroll()">
+      @if (loading() && !chapter()) {
+        <div class="reader__state"><mat-spinner diameter="36" /></div>
+      } @else if (failed()) {
+        <div class="reader__state">
+          <p role="alert">{{ i18n.t('reader.loadFailed') }}</p>
+          <button matButton="tonal" type="button" (click)="retry()">{{ i18n.t('list.retry') }}</button>
+        </div>
+      } @else if (book() && book()!.chapters.length === 0) {
+        <div class="reader__state"><p>{{ i18n.t('reader.empty') }}</p></div>
+      } @else if (chapter(); as c) {
+        <article class="reader__page" [attr.lang]="book()?.language" [class.is-loading]="loading()">
+          <header class="reader__chapter-head">
+            @if (chapterIndex() === 0 && book()?.title) {
+              <p class="reader__book-title">{{ book()!.title }}</p>
+            }
+            <p class="reader__heading">{{ c.heading }}</p>
+            @if (c.title) {
+              <h1 class="reader__chapter-title">{{ c.title }}</h1>
+            }
+          </header>
+
+          @for (p of c.paragraphs; track $index) {
+            <p class="reader__p" [attr.data-p]="$index">{{ p }}</p>
+          }
+
+          <nav class="reader__nav" [attr.aria-label]="i18n.t('reader.chapterNav')">
+            <button matButton="outlined" type="button" [disabled]="!hasPrevious()" (click)="previous()">
+              <mat-icon aria-hidden="true">chevron_left</mat-icon>
+              {{ i18n.t('player.previous') }}
+            </button>
+            @if (hasNext()) {
+              <button matButton="filled" type="button" (click)="next()">
+                {{ i18n.t('player.next') }}
+                <mat-icon iconPositionEnd aria-hidden="true">chevron_right</mat-icon>
+              </button>
+            } @else {
+              <p class="reader__the-end">{{ i18n.t('reader.end') }}</p>
+            }
+          </nav>
+        </article>
+      }
+    </div>
+  </div>
+
+  <mat-menu #contentsMenu="matMenu" class="reader-contents">
+    <p class="menu-hint">{{ i18n.t('reader.read', { percent: percent(progress()) }) }}</p>
+    <mat-divider />
+    @for (c of book()?.chapters ?? []; track c.number; let i = $index) {
+      <button mat-menu-item type="button" [class.is-current]="i === chapterIndex()"
+              [attr.aria-current]="i === chapterIndex() ? 'true' : null"
+              (click)="goTo(i)">
+        <span class="contents__num">{{ c.number }}</span>
+        <span>{{ c.title || c.heading }}</span>
+      </button>
+    }
+  </mat-menu>
+
+  <mat-menu #appearanceMenu="matMenu" class="reader-appearance">
+    <div class="appearance" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
+      <p class="appearance__label">{{ i18n.t('reader.textSize') }}</p>
+      <div class="appearance__row">
+        <button matIconButton type="button" [attr.aria-label]="i18n.t('reader.smaller')" (click)="changeFontSize(-1)">
+          <mat-icon aria-hidden="true">text_decrease</mat-icon>
+        </button>
+        <span class="appearance__value">{{ prefs().fontSize }}</span>
+        <button matIconButton type="button" [attr.aria-label]="i18n.t('reader.larger')" (click)="changeFontSize(1)">
+          <mat-icon aria-hidden="true">text_increase</mat-icon>
+        </button>
+      </div>
+
+      <p class="appearance__label">{{ i18n.t('reader.font') }}</p>
+      <div class="appearance__row appearance__choices" role="radiogroup" [attr.aria-label]="i18n.t('reader.font')">
+        <button type="button" role="radio" class="choice choice--serif" [attr.aria-checked]="prefs().font === 'serif'"
+                (click)="setFont('serif')">{{ i18n.t('reader.serif') }}</button>
+        <button type="button" role="radio" class="choice choice--sans" [attr.aria-checked]="prefs().font === 'sans'"
+                (click)="setFont('sans')">{{ i18n.t('reader.sans') }}</button>
+      </div>
+
+      <p class="appearance__label">{{ i18n.t('reader.spacing') }}</p>
+      <div class="appearance__row appearance__choices" role="radiogroup" [attr.aria-label]="i18n.t('reader.spacing')">
+        @for (option of [1.45, 1.7, 2]; track option; let i = $index) {
+          <button type="button" role="radio" class="choice" [attr.aria-checked]="prefs().lineHeight === option"
+                  (click)="setLineHeight(option)">
+            {{ i18n.t(i === 0 ? 'reader.spacingTight' : i === 1 ? 'reader.spacingNormal' : 'reader.spacingWide') }}
+          </button>
+        }
+      </div>
+
+      <p class="appearance__label">{{ i18n.t('reader.theme') }}</p>
+      <div class="appearance__row appearance__themes" role="radiogroup" [attr.aria-label]="i18n.t('reader.theme')">
+        @for (theme of ['auto', 'light', 'sepia', 'dark']; track theme) {
+          <button type="button" role="radio" [class]="'swatch swatch--' + theme"
+                  [attr.aria-checked]="prefs().theme === theme"
+                  [attr.aria-label]="i18n.t($any('reader.theme.' + theme))"
+                  [matTooltip]="i18n.t($any('reader.theme.' + theme))"
+                  (click)="setTheme($any(theme))">
+            @if (theme === 'auto') {
+              <mat-icon aria-hidden="true">contrast</mat-icon>
+            } @else {
+              Aa
+            }
+          </button>
+        }
+      </div>
+    </div>
+  </mat-menu>
+}

@@ -3,7 +3,9 @@ package com.ffreader.api.dto;
 import com.ffreader.api.domain.Audiobook;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficTranslation;
+import com.ffreader.api.domain.ReadingPosition;
 import com.ffreader.api.repository.AudiobookRepository;
+import com.ffreader.api.repository.ReadingPositionRepository;
 import com.ffreader.api.repository.TranslationRepository;
 import com.ffreader.api.service.JobRegistry;
 import org.springframework.data.domain.Page;
@@ -21,11 +23,14 @@ public class FanficResponseMapper {
 
     private final TranslationRepository translationRepository;
     private final AudiobookRepository audiobookRepository;
+    private final ReadingPositionRepository readingPositionRepository;
     private final JobRegistry jobRegistry;
 
     public FanficResponseMapper(TranslationRepository translationRepository,
                                 AudiobookRepository audiobookRepository,
+                                ReadingPositionRepository readingPositionRepository,
                                 JobRegistry jobRegistry) {
+        this.readingPositionRepository = readingPositionRepository;
         this.translationRepository = translationRepository;
         this.audiobookRepository = audiobookRepository;
         this.jobRegistry = jobRegistry;
@@ -35,6 +40,7 @@ public class FanficResponseMapper {
         return FanficResponse.from(fanfic,
                 translationRepository.findByFanficIdOrderByLanguageAsc(fanfic.getId()),
                 audiobookRepository.findByFanficIdOrderBySourceAsc(fanfic.getId()),
+                readingPositionRepository.findByFanficIdOrderBySourceAsc(fanfic.getId()),
                 isChecking(fanfic));
     }
 
@@ -48,9 +54,14 @@ public class FanficResponseMapper {
                 : audiobookRepository.findByFanficIdIn(ids).stream()
                 .sorted(Comparator.comparing(FanficResponseMapper::sourceOrder))
                 .collect(Collectors.groupingBy(Audiobook::getFanficId));
+        Map<UUID, List<ReadingPosition>> positions = ids.isEmpty() ? Map.of()
+                : readingPositionRepository.findByFanficIdIn(ids).stream()
+                .sorted(Comparator.comparing(ReadingPosition::getSource))
+                .collect(Collectors.groupingBy(ReadingPosition::getFanficId));
         return page.map(fanfic -> FanficResponse.from(fanfic,
                 translations.getOrDefault(fanfic.getId(), List.of()),
                 audiobooks.getOrDefault(fanfic.getId(), List.of()),
+                positions.getOrDefault(fanfic.getId(), List.of()),
                 isChecking(fanfic)));
     }
 

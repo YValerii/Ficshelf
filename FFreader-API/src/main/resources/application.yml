@@ -45,6 +45,13 @@ ffreader:
     enabled: true
     check-interval: PT6H
     initial-delay: PT5M
+  # What every newly added story gets once its first load finishes. These are the starting values:
+  # once changed in the UI (Settings), the database copy applies.
+  defaults:
+    # Comma-separated languages to translate into; empty for none. Skipped when the story is already in it.
+    translate-languages: uk
+    # Narrate the original and every new translation, in each language's recommended voice.
+    narrate: true
   translation:
     # libretranslate (free, self-hosted; see docker-compose.yml) or deepl (needs deepl-api-key;
     # the Free plan covers 500,000 characters a month).

@@ -11,6 +11,8 @@ import { filter, Observable } from 'rxjs';
 import { AddFanficFormComponent } from './components/add-fanfic-form/add-fanfic-form.component';
 import { AudioDialogComponent, AudioDialogData, AudioDialogResult } from './components/audio-dialog/audio-dialog.component';
 import { AudioPlayerComponent } from './components/audio-player/audio-player.component';
+import { ReaderComponent } from './components/reader/reader.component';
+import { SettingsDialogComponent, SettingsDialogResult } from './components/settings-dialog/settings-dialog.component';
 import { ConfirmDialogComponent, ConfirmDialogData } from './components/confirm-dialog/confirm-dialog.component';
 import { FanficAction } from './components/fanfic-card/fanfic-card.component';
 import { FanficListComponent } from './components/fanfic-list/fanfic-list.component';
@@ -35,7 +37,8 @@ const DIALOG_WIDTH = { width: '440px', maxWidth: 'calc(100vw - 32px)' };
     MatTooltipModule,
     AddFanficFormComponent,
     AudioPlayerComponent,
-    FanficListComponent
+    FanficListComponent,
+    ReaderComponent
   ],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss'
@@ -61,6 +64,28 @@ export class AppComponent {
 
   setLanguage(language: UiLanguage): void {
     this.i18n.setLanguage(language);
+  }
+
+  openSettings(): void {
+    this.dialog
+      .open<SettingsDialogComponent, void, SettingsDialogResult>(SettingsDialogComponent, {
+        width: '560px',
+        maxWidth: 'calc(100vw - 32px)',
+        autoFocus: 'dialog'
+      })
+      .afterClosed()
+      .subscribe((applied) => {
+        if (applied) {
+          this.notify(
+            applied.translations + applied.audiobooks === 0
+              ? this.i18n.t('notify.defaultsNothingToDo')
+              : this.i18n.t('notify.defaultsApplied', {
+                  translations: applied.translations,
+                  audiobooks: applied.audiobooks
+                })
+          );
+        }
+      });
   }
 
   onPageChange(event: PageEvent): void {

@@ -2,7 +2,15 @@ import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, EMPTY, filter, finalize, interval, Observable, Subject, switchMap, tap } from 'rxjs';
 
-import { Audiobook, Fanfic, isAudioRunning, isStoryBusy, isTranslationRunning, Translation } from '../models/fanfic.model';
+import {
+  Audiobook,
+  Fanfic,
+  isAudioRunning,
+  isStoryBusy,
+  isTranslationRunning,
+  ReadingPosition,
+  Translation
+} from '../models/fanfic.model';
 import { FanficService } from './fanfic.service';
 
 const POLL_INTERVAL_MS = 4000;
@@ -121,6 +129,20 @@ export class FanficStore {
 
   voiceSampleUrl(voice: string, speaker: string | null): string {
     return this.api.voiceSampleUrl(voice, speaker);
+  }
+
+  /** Shows a saved reading position on the story's card without waiting for a refresh. */
+  updateReadingPosition(id: string, position: ReadingPosition): void {
+    this.fanfics.update((list) =>
+      list.map((f) =>
+        f.id !== id
+          ? f
+          : {
+              ...f,
+              readingPositions: [...f.readingPositions.filter((p) => p.source !== position.source), position]
+            }
+      )
+    );
   }
 
   /** Shows a saved listening position on the story's card without waiting for a refresh. */

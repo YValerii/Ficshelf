@@ -16,9 +16,11 @@ import {
   isStoryBusy,
   isTranslationRunning,
   ORIGINAL_SOURCE,
+  ReadingPosition,
   Translation
 } from '../../models/fanfic.model';
 import { AudioPlayerService } from '../../services/audio-player.service';
+import { ReaderState } from '../../services/reader-state.service';
 import { FanficStore } from '../../services/fanfic-store.service';
 import { formatDuration } from '../../services/time-format';
 import { StatusBadgeComponent } from '../status-badge/status-badge.component';
@@ -85,6 +87,8 @@ const TRANSLATION_ICONS: Record<Translation['status'], string> = {
 export class FanficCardComponent {
   private readonly store = inject(FanficStore);
   readonly player = inject(AudioPlayerService);
+  protected readonly Math = Math;
+  private readonly reader = inject(ReaderState);
   readonly i18n = inject(I18nService);
 
   readonly fanfic = input.required<Fanfic>();
@@ -205,6 +209,39 @@ export class FanficCardComponent {
       .sort((a, b) => b.lastListenedAt!.localeCompare(a.lastListenedAt!));
     return listened[0] ?? playable[0] ?? null;
   });
+
+  /** Editions with text to read: the original and translated ones, each with where reading stopped. */
+  readonly readable = computed(() => {
+    const story = this.fanfic();
+    const position = (source: string) => story.readingPositions.find((p) => p.source === source) ?? null;
+    const editions: { source: string; label: string; position: ReadingPosition | null }[] = [];
+    if ((story.loadedChaptersCount ?? 0) > 0) {
+      editions.push({ source: ORIGINAL_SOURCE, label: this.i18n.t('audio.original'), position: position(ORIGINAL_SOURCE) });
+    }
+    for (const t of story.translations) {
+      if (t.translatedChaptersCount > 0) {
+        editions.push({ source: t.language, label: this.i18n.languageName(t.language), position: position(t.language) });
+      }
+    }
+    return editions;
+  });
+
+  /** The edition read most recently, for "Continue reading" and the progress shown on the card. */
+  readonly lastRead = computed(() => {
+    const read = this.readable().filter((e) => e.position);
+    return read.sort((a, b) => b.position!.updatedAt.localeCompare(a.position!.updatedAt))[0] ?? null;
+  });
+
+  read(source: string): void {
+    this.reader.open(this.fanfic(), source);
+  }
+
+  readingLabel(position: ReadingPosition | null): string {
+    if (!position) {
+      return this.i18n.t('card.notStarted');
+    }
+    return this.i18n.t('card.readingAt', { chapter: position.chapter, percent: Math.round(position.progress * 100) });
+  }
 
   emit(type: FanficActionType, language?: string): void {
     this.action.emit({ type, fanfic: this.fanfic(), language });

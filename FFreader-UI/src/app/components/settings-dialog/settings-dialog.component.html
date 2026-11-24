@@ -1,0 +1,82 @@
+<h2 mat-dialog-title>
+  <mat-icon aria-hidden="true">tune</mat-icon>
+  {{ i18n.t('settings.title') }}
+</h2>
+
+<mat-dialog-content>
+  @if (loading()) {
+    <div class="state"><mat-spinner diameter="32" /></div>
+  } @else if (failed()) {
+    <p class="state state--error" role="alert">{{ i18n.t('settings.loadFailed') }}</p>
+  } @else if (settings(); as s) {
+    <p class="intro">{{ i18n.t('settings.intro') }}</p>
+
+    <section class="section" aria-labelledby="settings-translate">
+      <h3 id="settings-translate" class="section__title">
+        <mat-icon aria-hidden="true">translate</mat-icon>
+        {{ i18n.t('settings.translateTitle') }}
+      </h3>
+      <p class="section__hint">{{ i18n.t('settings.translateHint') }}</p>
+      @if (languages().length === 0) {
+        <p class="section__hint">{{ i18n.t('translate.noneInstalled') }}</p>
+      } @else {
+        <mat-chip-listbox class="languages" multiple
+                          [attr.aria-labelledby]="'settings-translate'"
+                          [value]="s.translateLanguages"
+                          (change)="setLanguages($event.value)">
+          @for (language of languages(); track language.code) {
+            <mat-chip-option [value]="language.code"
+                             [title]="language.installed ? '' : i18n.t('settings.notInstalled')">
+              {{ language.name }}
+              @if (!language.installed) {
+                <mat-icon matChipTrailingIcon aria-hidden="true">warning</mat-icon>
+              }
+            </mat-chip-option>
+          }
+        </mat-chip-listbox>
+      }
+    </section>
+
+    <mat-divider />
+
+    <section class="section">
+      <mat-slide-toggle [checked]="s.narrate" (change)="setNarrate($event.checked)">
+        <span class="toggle-label">
+          <mat-icon aria-hidden="true">headphones</mat-icon>
+          {{ i18n.t('settings.narrate') }}
+        </span>
+      </mat-slide-toggle>
+      <p class="section__hint section__hint--indented">{{ i18n.t('settings.narrateHint') }}</p>
+    </section>
+
+    <p class="summary" role="status">
+      <mat-icon aria-hidden="true">auto_awesome</mat-icon>
+      <span>{{ summary() }}</span>
+    </p>
+
+    <mat-divider />
+
+    <section class="section">
+      <p class="section__hint">{{ i18n.t('settings.applyHint') }}</p>
+      <button matButton="outlined" type="button" [disabled]="applying() || saving()" (click)="applyToLibrary()">
+        @if (applying()) {
+          <mat-spinner diameter="18" />
+        } @else {
+          <mat-icon aria-hidden="true">library_add_check</mat-icon>
+        }
+        {{ i18n.t('settings.apply') }}
+      </button>
+    </section>
+
+    @if (error(); as message) {
+      <p class="state--error" role="alert">{{ message }}</p>
+    }
+  }
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button matButton type="button" mat-dialog-close>{{ i18n.t('dialog.cancel') }}</button>
+  <button matButton="filled" type="button" [disabled]="!settings() || saving() || applying()" (click)="save()">
+    {{ i18n.t('settings.save') }}
+  </button>
+</mat-dialog-actions>

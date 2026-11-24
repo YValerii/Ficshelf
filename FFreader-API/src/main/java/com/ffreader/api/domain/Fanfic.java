@@ -71,6 +71,14 @@ public class Fanfic {
 
     private Instant updatedAt;
 
+    /**
+     * Added, and waiting for its first load to finish before the library's defaults apply. Set on
+     * insert and cleared only by {@code FanficRepository.claimDefaults}, so saving a stale copy of
+     * the story can't set it again.
+     */
+    @Column(name = "defaults_pending", nullable = false, updatable = false)
+    private boolean defaultsPending;
+
     @OneToMany(mappedBy = "fanfic", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Chapter> chapters = new ArrayList<>();
 

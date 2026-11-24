@@ -12,6 +12,7 @@ import com.ffreader.api.domain.FanficTranslation;
 import com.ffreader.api.domain.TranslationStatus;
 import com.ffreader.api.dto.FanficResponseMapper;
 import com.ffreader.api.repository.AudiobookRepository;
+import com.ffreader.api.repository.ReadingPositionRepository;
 import com.ffreader.api.repository.TranslationRepository;
 import com.ffreader.api.service.FanficService;
 import com.ffreader.api.service.JobRegistry;
@@ -75,13 +76,14 @@ class FanficControllerTest {
     @Mock UpdateCheckService updateCheckService;
     @Mock TranslationRepository translationRepository;
     @Mock AudiobookRepository audiobookRepository;
+    @Mock ReadingPositionRepository readingPositionRepository;
 
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.standaloneSetup(new FanficController(
-                        fanficService, updateCheckService, new FanficResponseMapper(translationRepository, audiobookRepository, new JobRegistry())))
+                        fanficService, updateCheckService, new FanficResponseMapper(translationRepository, audiobookRepository, readingPositionRepository, new JobRegistry())))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();

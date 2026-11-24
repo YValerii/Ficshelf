@@ -135,6 +135,9 @@ export class AudioPlayerComponent {
     if (target?.closest('.cdk-overlay-container')) {
       return; // A dialog or menu is open and has its own keys.
     }
+    if (target?.closest('app-reader')) {
+      return; // The reader uses Space to scroll and the arrows to turn chapters.
+    }
     const onControl = tag === 'BUTTON' || tag === 'A' || target?.getAttribute('role') === 'button';
     const actions: Record<string, () => void> = {
       k: () => this.player.toggle(),

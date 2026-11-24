@@ -51,6 +51,7 @@ public class FanficParsingService {
     private final JobRegistry jobRegistry;
     private final TranslationService translationService;
     private final AudioService audioService;
+    private final LibraryDefaultsService libraryDefaultsService;
 
     public FanficParsingService(FanficRepository fanficRepository,
                                 ChapterRepository chapterRepository,
@@ -60,7 +61,9 @@ public class FanficParsingService {
                                 PdfGeneratorService pdfGeneratorService,
                                 JobRegistry jobRegistry,
                                 TranslationService translationService,
-                                AudioService audioService) {
+                                AudioService audioService,
+                                LibraryDefaultsService libraryDefaultsService) {
+        this.libraryDefaultsService = libraryDefaultsService;
         this.fanficRepository = fanficRepository;
         this.chapterRepository = chapterRepository;
         this.scraperService = scraperService;
@@ -114,6 +117,12 @@ public class FanficParsingService {
             audioService.resumeForStory(fanficId);
         } catch (Exception e) {
             log.warn("Could not resume audiobooks of fanfic {}: {}", fanficId, e.getMessage());
+        }
+        // A newly added story is translated and narrated as the library's defaults say.
+        try {
+            libraryDefaultsService.onStoryLoaded(fanficId);
+        } catch (Exception e) {
+            log.warn("Could not apply the library's defaults to fanfic {}: {}", fanficId, e.getMessage());
         }
     }
 

@@ -365,3 +365,18 @@
     color: inherit;
   }
 }
+
+.card__stat--reading .mat-icon {
+  color: var(--mat-sys-primary);
+}
+
+.read-item {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.read-item__detail {
+  font: var(--mat-sys-body-small);
+  color: var(--mat-sys-on-surface-variant);
+}

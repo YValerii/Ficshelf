@@ -47,6 +47,10 @@ public class FanficTranslation {
 
     private String pdfPath;
 
+    /** Narrate it once it finishes: the library's defaults said so when it was first requested. */
+    @Column(name = "narrate_when_done", nullable = false)
+    private boolean narrateWhenDone;
+
     @Column(nullable = false)
     private Instant createdAt = Instant.now();
 

@@ -74,6 +74,51 @@ export interface Voice {
   installed: boolean;
 }
 
+export interface ReadingPosition {
+  /** "original", or a translation's language code. */
+  source: string;
+  chapter: number;
+  /** The first paragraph on screen, from 0 within the chapter. */
+  paragraph: number;
+  /** Through the whole edition, 0 to 1. */
+  progress: number;
+  updatedAt: string;
+}
+
+export interface ReaderChapterHeading {
+  number: number;
+  /** "Chapter 3" in the edition's language. */
+  heading: string;
+  /** The chapter's own name, if it has one. */
+  title: string | null;
+}
+
+export interface ReaderBook {
+  source: string;
+  language: string;
+  title: string | null;
+  chapters: ReaderChapterHeading[];
+  position: ReadingPosition | null;
+}
+
+export interface ReaderChapter {
+  number: number;
+  heading: string;
+  title: string | null;
+  paragraphs: string[];
+}
+
+/** The library's defaults for newly added stories. */
+export interface LibrarySettings {
+  translateLanguages: string[];
+  narrate: boolean;
+}
+
+export interface AppliedDefaults {
+  translations: number;
+  audiobooks: number;
+}
+
 export interface Fanfic {
   id: string;
   sourceUrl: string;
@@ -107,6 +152,8 @@ export interface Fanfic {
   checkingForUpdates: boolean;
   translations: Translation[];
   audiobooks: Audiobook[];
+  /** Where reading stopped in each edition that was opened in the reader. */
+  readingPositions: ReadingPosition[];
 }
 
 export interface PageResponse<T> {

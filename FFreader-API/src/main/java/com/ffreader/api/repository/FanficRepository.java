@@ -2,6 +2,10 @@ package com.ffreader.api.repository;
 
 import com.ffreader.api.domain.Fanfic;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.repository.query.Param;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Modifying;
 
 import com.ffreader.api.domain.FanficStatus;
 
@@ -17,4 +21,13 @@ public interface FanficRepository extends JpaRepository<Fanfic, UUID> {
     boolean existsByExternalId(String externalId);
 
     List<Fanfic> findByStatusIn(Collection<FanficStatus> statuses);
+
+    /**
+     * Clears the "apply the library's defaults" flag, and says whether this call was the one that
+     * cleared it, so the defaults apply exactly once even if two loads finish together.
+     */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("update Fanfic f set f.defaultsPending = false where f.id = :id and f.defaultsPending = true")
+    int claimDefaults(@Param("id") UUID id);
 }

@@ -16,6 +16,8 @@ import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.repository.TranslationRepository;
 import com.ffreader.api.service.JobRegistry;
 import com.ffreader.api.service.pdf.HtmlToTextConverter;
+import com.ffreader.api.repository.ReadingPositionRepository;
+import com.ffreader.api.service.SettingsService;
 import com.ffreader.api.service.audio.AudioService;
 import com.ffreader.api.service.pdf.PdfGeneratorService;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +58,8 @@ class TranslationServiceTest {
     @Mock ChapterTranslator translator;
     @Mock PdfGeneratorService pdfGeneratorService;
     @Mock AudioService audioService;
+    @Mock SettingsService settingsService;
+    @Mock ReadingPositionRepository readingPositionRepository;
 
     private final JobRegistry jobRegistry = new JobRegistry();
     private final List<Runnable> submitted = new ArrayList<>();
@@ -97,9 +101,11 @@ class TranslationServiceTest {
 
         Executor executor = submitted::add;
         var settings = new FfreaderProperties.Translation(null, null, null, null, List.of("uk", "de"), 0, 0, 0, 0, true);
+        when(settingsService.get()).thenReturn(new SettingsService.Defaults(List.of(), false));
         service = new TranslationService(translationRepository, chapterTranslationRepository, fanficRepository,
                 chapterRepository, jobRegistry, translator, new HtmlToTextConverter(), pdfGeneratorService,
-                executor, new FfreaderProperties(null, null, null, null, settings), audioService);
+                executor, new FfreaderProperties(null, null, null, null, settings), audioService,
+                settingsService, readingPositionRepository);
     }
 
     @Test
@@ -116,6 +122,57 @@ class TranslationServiceTest {
         assertThat(translation.getPdfPath()).isEqualTo("uk.pdf");
         assertThat(stored).extracting(ChapterTranslation::getContent).containsExactly("uk:chapter 1", "uk:chapter 2");
         assertThat(jobRegistry.isTranslating(FANFIC_ID, "uk")).isFalse();
+    }
+
+    @Test
+    void narratesANewTranslationWhenTheDefaultsSaySo() {
+        when(settingsService.get()).thenReturn(new SettingsService.Defaults(List.of(), true));
+
+        FanficTranslation translation = service.request(FANFIC_ID, "uk");
+        assertThat(translation.isNarrateWhenDone()).isTrue();
+        verify(audioService, never()).request(any(), any(), any(), any());
+
+        runSubmitted();
+
+        verify(audioService).request(FANFIC_ID, "uk", null, null);
+        assertThat(translation.isNarrateWhenDone()).isFalse();
+    }
+
+    @Test
+    void doesNotNarrateWhenTheDefaultsSayNot() {
+        FanficTranslation translation = service.request(FANFIC_ID, "uk");
+        runSubmitted();
+
+        assertThat(translation.isNarrateWhenDone()).isFalse();
+        verify(audioService, never()).request(any(), any(), any(), any());
+    }
+
+    @Test
+    void keepsTheWishToNarrateUntilSomethingIsTranslated() {
+        when(settingsService.get()).thenReturn(new SettingsService.Defaults(List.of(), true));
+        when(translator.translateParagraphs(any(), any())).thenThrow(new TranslationException("unreachable", true));
+
+        FanficTranslation translation = service.request(FANFIC_ID, "uk");
+        runSubmitted();
+
+        assertThat(translation.getStatus()).isEqualTo(TranslationStatus.FAILED);
+        assertThat(translation.isNarrateWhenDone()).isTrue();
+        verify(audioService, never()).request(any(), any(), any(), any());
+    }
+
+    @Test
+    void anUpdatedTranslationIsNotNarratedAgain() {
+        when(settingsService.get()).thenReturn(new SettingsService.Defaults(List.of(), true));
+        FanficTranslation existing = new FanficTranslation(FANFIC_ID, "uk");
+        existing.setId(TRANSLATION_ID);
+        existing.setStatus(TranslationStatus.TRANSLATED);
+        when(translationRepository.findByFanficIdAndLanguage(FANFIC_ID, "uk")).thenReturn(Optional.of(existing));
+
+        service.request(FANFIC_ID, "uk");
+        runSubmitted();
+
+        // The user may have removed its audiobook on purpose.
+        verify(audioService, never()).request(any(), any(), any(), any());
     }
 
     @Test

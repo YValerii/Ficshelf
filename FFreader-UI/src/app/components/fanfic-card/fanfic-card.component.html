@@ -126,6 +126,13 @@
         @if (story.publishedAt) {
           <li><mat-icon aria-hidden="true">event</mat-icon>{{ story.publishedAt | date: 'mediumDate' : undefined : i18n.locale() }}</li>
         }
+        @if (lastRead(); as last) {
+          <li class="card__stat--reading"
+              [matTooltip]="last.label + ' · ' + readingLabel(last.position)">
+            <mat-icon aria-hidden="true">bookmark</mat-icon>
+            {{ i18n.t('card.readPercent', { percent: Math.round(last.position!.progress * 100) }) }}
+          </li>
+        }
         @if (checkedLabel(); as text) {
           <li [class.card__stat--warn]="!!story.updateCheckError && !story.checkingForUpdates"
               [matTooltip]="story.updateCheckError ? i18n.t('card.checkFailed', { error: story.updateCheckError }) : ''"
@@ -162,23 +169,37 @@
 
         @let downloadFiles = files();
         @if (downloadFiles.length > 1) {
-          <button matButton="filled" type="button" [matMenuTriggerFor]="downloadMenu">
+          <button matButton="outlined" type="button" [matMenuTriggerFor]="downloadMenu">
             <mat-icon aria-hidden="true">download</mat-icon>
             {{ i18n.t('card.download') }}
             <mat-icon iconPositionEnd aria-hidden="true">arrow_drop_down</mat-icon>
           </button>
         } @else if (downloadFiles.length === 1) {
-          <a matButton="filled" [href]="downloadFiles[0].url" download>
+          <a matButton="outlined" [href]="downloadFiles[0].url" download>
             <mat-icon aria-hidden="true">download</mat-icon>
             {{ i18n.t('card.download') }}
           </a>
         } @else {
           <span [matTooltip]="i18n.t('card.downloadNotReady')">
-            <button matButton="filled" type="button" disabled>
+            <button matButton="outlined" type="button" disabled>
               <mat-icon aria-hidden="true">download</mat-icon>
               {{ i18n.t('card.download') }}
             </button>
           </span>
+        }
+
+        @let editions = readable();
+        @if (editions.length > 1) {
+          <button matButton="filled" type="button" [matMenuTriggerFor]="readMenu">
+            <mat-icon aria-hidden="true">auto_stories</mat-icon>
+            {{ i18n.t(lastRead() ? 'card.continueReading' : 'card.read') }}
+            <mat-icon iconPositionEnd aria-hidden="true">arrow_drop_down</mat-icon>
+          </button>
+        } @else if (editions.length === 1) {
+          <button matButton="filled" type="button" (click)="read(editions[0].source)">
+            <mat-icon aria-hidden="true">auto_stories</mat-icon>
+            {{ i18n.t(lastRead() ? 'card.continueReading' : 'card.read') }}
+          </button>
         }
 
         <button matIconButton type="button" class="card__more"
@@ -310,4 +331,16 @@
       <span>{{ i18n.t('card.audioDelete') }}</span>
     </button>
   </ng-template>
+</mat-menu>
+
+<mat-menu #readMenu="matMenu" xPosition="before">
+  @for (edition of readable(); track edition.source) {
+    <button mat-menu-item type="button" (click)="read(edition.source)">
+      <mat-icon aria-hidden="true">{{ edition.position ? 'bookmark' : 'menu_book' }}</mat-icon>
+      <span class="read-item">
+        <span>{{ edition.label }}</span>
+        <span class="read-item__detail">{{ readingLabel(edition.position) }}</span>
+      </span>
+    </button>
+  }
 </mat-menu>

@@ -62,6 +62,7 @@ class FanficParsingServiceTest {
     @Mock PdfGeneratorService pdfGeneratorService;
     @Mock TranslationService translationService;
     @Mock AudioService audioService;
+    @Mock LibraryDefaultsService libraryDefaultsService;
 
     private final List<WebDriver> drivers = new ArrayList<>();
     private final Fanfic fanfic = new Fanfic();
@@ -84,7 +85,8 @@ class FanficParsingServiceTest {
         });
 
         service = new FanficParsingService(fanficRepository, chapterRepository, scraperService,
-                webDriverFactory, extractionFileService, pdfGeneratorService, new JobRegistry(), translationService, audioService);
+                webDriverFactory, extractionFileService, pdfGeneratorService, new JobRegistry(), translationService, audioService,
+                libraryDefaultsService);
     }
 
     @Test
@@ -145,6 +147,33 @@ class FanficParsingServiceTest {
         when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
         assertThat(service.tryReserve(ID)).isTrue();
         assertThat(service.tryReserve(ID)).isFalse();
+
+        service.parseAsync(ID);
+
+        assertThat(service.tryReserve(ID)).isTrue();
+    }
+
+    @Test
+    void appliesTheLibraryDefaultsOnceTheStoryIsFree() {
+        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        service.tryReserve(ID);
+        doAnswer(call -> {
+            // The story's own job is over, so the translations and audiobooks it starts can run.
+            assertThat(service.tryReserve(ID)).isTrue();
+            service.release(ID);
+            return null;
+        }).when(libraryDefaultsService).onStoryLoaded(ID);
+
+        service.parseAsync(ID);
+
+        verify(libraryDefaultsService).onStoryLoaded(ID);
+    }
+
+    @Test
+    void aFailureToApplyTheDefaultsDoesNotFailTheJob() {
+        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        doThrow(new IllegalStateException("db down")).when(libraryDefaultsService).onStoryLoaded(ID);
+        service.tryReserve(ID);
 
         service.parseAsync(ID);
 

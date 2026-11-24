@@ -114,6 +114,29 @@ The player stays docked at the bottom of the page while you browse:
 Audiobooks also appear in the card's **Download** menu. Narration runs beside translations, but like
 them it holds back loading or reloading the story until it finishes.
 
+### Library settings
+
+The **tune** button in the app bar sets what happens to every story you add. By default each new
+story is translated into Ukrainian and gets audiobooks:
+
+1. The story's chapters load.
+2. A translation starts for each chosen language, except the language the story is written in.
+3. The original is narrated, and each translation is narrated as soon as it finishes.
+
+Each step uses the language's recommended voice. Stories added before a change are left alone;
+**Apply to my library** gives every story whatever the current settings call for and it lacks. The
+settings are kept in the database. `ffreader.defaults.*` sets their starting values.
+
+### Reading
+
+**Read** on a card opens the story in the app, one chapter at a time. With translations, it asks
+which version to read. The reader remembers where you stopped in each version, so **Continue reading**
+reopens it at the same paragraph, on any device. The card shows how far you have read.
+
+- Contents, previous and next chapter (← →), Esc or Back to close
+- Text size, serif or sans, line spacing, and a light, sepia or dark page, remembered in the browser
+- **Listen** plays the version's audiobook from the chapter on screen
+
 ### Story statuses
 
 | Status | Meaning | PDF available |
@@ -315,6 +338,19 @@ Audiobooks are addressed by their source: `original`, or a translation's languag
 | `GET` | `/api/fanfics/{id}/audio/{source}/download` | ZIP of every narrated chapter with an `.m3u` playlist | `200`, `404`, `409` nothing narrated |
 | `PUT` | `/api/fanfics/{id}/audio/{source}/position` | Save the listening position; body: `{ "chapter": 3, "positionSeconds": 812.4, "playbackRate": 1.25 }` | `204`, `400`, `404` |
 
+The reader addresses a version the same way, by `original` or a translation's language code.
+
+| Method | Path | Description | Responses |
+|--------|------|-------------|-----------|
+| `GET` | `/api/fanfics/{id}/read/{source}` | Chapter list and the saved reading position | `200`, `400` bad source, `404` |
+| `GET` | `/api/fanfics/{id}/read/{source}/chapters/{n}` | A chapter's heading, title and paragraphs | `200`, `404` |
+| `PUT` | `/api/fanfics/{id}/read/{source}/position` | Save the reading position; body: `{ "chapter": 3, "paragraph": 12, "progress": 0.41 }` | `200`, `400`, `404` |
+| `GET` | `/api/settings` | The library settings | `200` |
+| `PUT` | `/api/settings` | Change them; body: `{ "translateLanguages": ["uk"], "narrate": true }` | `200`, `400` unsupported language |
+| `POST` | `/api/settings/apply` | Give every story what the settings call for; returns the translations and audiobooks started | `202` |
+
+Story responses also include `readingPositions`, one per version that has been opened in the reader.
+
 Errors are returned as JSON with `timestamp`, `status`, `error` and `message` fields.
 
 ## Configuration
@@ -349,6 +385,8 @@ with an environment variable.
 | `ffreader.audio.pool-size` | `FFREADER_AUDIO_POOLSIZE` | `1` | Audiobooks narrated at the same time; narration is CPU-heavy |
 | `ffreader.audio.max-chunk-chars` | `FFREADER_AUDIO_MAXCHUNKCHARS` | `1500` | Text sent to the speech service per request |
 | `ffreader.audio.auto-update` | `FFREADER_AUDIO_AUTOUPDATE` | `true` | Narrate new chapters after a story or translation gains them |
+| `ffreader.defaults.translate-languages` | `FFREADER_DEFAULTS_TRANSLATELANGUAGES` | `uk` | Starting value of the languages new stories are translated into, comma-separated; empty for none |
+| `ffreader.defaults.narrate` | `FFREADER_DEFAULTS_NARRATE` | `true` | Starting value of whether new stories and translations get audiobooks |
 
 On Windows, `/tmp/...` resolves against the current drive, for example `E:\tmp\ffreader`.
 

@@ -18,6 +18,8 @@ import com.ffreader.api.repository.ChapterTranslationRepository;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.repository.TranslationRepository;
 import com.ffreader.api.service.JobRegistry;
+import com.ffreader.api.repository.ReadingPositionRepository;
+import com.ffreader.api.service.SettingsService;
 import com.ffreader.api.service.audio.AudioService;
 import com.ffreader.api.service.pdf.HtmlToTextConverter;
 import com.ffreader.api.service.pdf.PdfGeneratorService;
@@ -73,6 +75,8 @@ public class TranslationService {
     private final List<String> languages;
     private final boolean autoUpdate;
     private final AudioService audioService;
+    private final SettingsService settingsService;
+    private final ReadingPositionRepository readingPositionRepository;
     private volatile Availability availability;
 
     public TranslationService(TranslationRepository translationRepository,
@@ -85,8 +89,12 @@ public class TranslationService {
                               PdfGeneratorService pdfGeneratorService,
                               @Qualifier("translationTaskExecutor") Executor executor,
                               FfreaderProperties properties,
-                              AudioService audioService) {
+                              AudioService audioService,
+                              SettingsService settingsService,
+                              ReadingPositionRepository readingPositionRepository) {
         this.audioService = audioService;
+        this.settingsService = settingsService;
+        this.readingPositionRepository = readingPositionRepository;
         this.translationRepository = translationRepository;
         this.chapterTranslationRepository = chapterTranslationRepository;
         this.fanficRepository = fanficRepository;
@@ -154,6 +162,10 @@ public class TranslationService {
         if (jobRegistry.isTranslating(fanficId, lang)) {
             return translation;
         }
+        if (translation.getId() == null) {
+            // A new translation is narrated once it finishes, when the library's defaults say so.
+            translation.setNarrateWhenDone(settingsService.get().narrate());
+        }
         translation.setStatus(TranslationStatus.PENDING);
         translation.setErrorMessage(null);
         try {
@@ -177,6 +189,7 @@ public class TranslationService {
         try {
             // Its audiobook reads the translated text, so it goes first; if it is being generated, both stay.
             audioService.deleteForTranslation(fanficId, lang);
+            readingPositionRepository.deleteByFanficIdAndSource(fanficId, lang);
             deleteFile(translation.getPdfPath());
             // The translated chapters go with it: ON DELETE CASCADE.
             translationRepository.delete(translation);
@@ -348,9 +361,12 @@ public class TranslationService {
         translation.setTranslatedChaptersCount(translated.size());
 
         if (translated.isEmpty()) {
+            // Nothing to narrate yet: a retry that succeeds still narrates it.
             mark(translation, TranslationStatus.FAILED, errorMessage);
             return;
         }
+        boolean narrate = translation.isNarrateWhenDone();
+        translation.setNarrateWhenDone(false);
         boolean pdfFailed = false;
         try {
             String previous = translation.getPdfPath();
@@ -374,6 +390,24 @@ public class TranslationService {
         } catch (Exception e) {
             log.warn("Could not resume the '{}' audiobook of fanfic {}: {}",
                     translation.getLanguage(), translation.getFanficId(), e.getMessage());
+        }
+        if (narrate) {
+            narrate(translation);
+        }
+    }
+
+    /** Starts the translation's audiobook in the language's recommended voice, unless it has one. */
+    private void narrate(FanficTranslation translation) {
+        UUID fanficId = translation.getFanficId();
+        String language = translation.getLanguage();
+        try {
+            boolean exists = audioService.list(fanficId).stream().anyMatch(a -> language.equals(a.getSource()));
+            if (!exists) {
+                audioService.request(fanficId, language, null, null);
+                log.info("Narrating the '{}' translation of fanfic {}, as the library's defaults say", language, fanficId);
+            }
+        } catch (Exception e) {
+            log.warn("Could not start narrating the '{}' translation of fanfic {}: {}", language, fanficId, e.getMessage());
         }
     }
 

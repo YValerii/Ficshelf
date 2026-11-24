@@ -111,6 +111,8 @@ public class FanficService {
         fanfic.setSourceUrl(request.url());
         fanfic.setExternalId(parsed.storyId());
         fanfic.setStatus(FanficStatus.PENDING);
+        // Translated and narrated as the library's defaults say, once its first load finishes.
+        fanfic.setDefaultsPending(true);
         fanfic = fanficRepository.save(fanfic);
 
         if (!parsingService.tryReserve(fanfic.getId())) {

@@ -28,6 +28,13 @@
       </mat-menu>
 
       <button matIconButton type="button"
+              [matTooltip]="i18n.t('settings.title')"
+              [attr.aria-label]="i18n.t('settings.title')"
+              (click)="openSettings()">
+        <mat-icon aria-hidden="true">tune</mat-icon>
+      </button>
+
+      <button matIconButton type="button"
               [matTooltip]="nextThemeLabel()"
               [attr.aria-label]="nextThemeLabel()"
               (click)="toggleTheme()">
@@ -57,4 +64,5 @@
     (action)="onAction($event)" />
 </main>
 
+<app-reader />
 <app-audio-player />

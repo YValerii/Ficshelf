@@ -65,6 +65,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return build(HttpStatus.CONFLICT, new HttpHeaders(), ex.getMessage());
     }
 
+    @ExceptionHandler(ChapterNotFoundException.class)
+    public ResponseEntity<Object> handleChapterNotFound(ChapterNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, new HttpHeaders(), ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidEditionException.class)
+    public ResponseEntity<Object> handleInvalidEdition(InvalidEditionException ex) {
+        return build(HttpStatus.BAD_REQUEST, new HttpHeaders(), ex.getMessage());
+    }
+
     @ExceptionHandler(InvalidAudioRequestException.class)
     public ResponseEntity<Object> handleInvalidAudioRequest(InvalidAudioRequestException ex) {
         return build(HttpStatus.BAD_REQUEST, new HttpHeaders(), ex.getMessage());

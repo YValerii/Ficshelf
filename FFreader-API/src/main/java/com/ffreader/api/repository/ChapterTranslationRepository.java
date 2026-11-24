@@ -7,11 +7,14 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface ChapterTranslationRepository extends JpaRepository<ChapterTranslation, UUID> {
 
     List<ChapterTranslation> findByTranslationIdOrderByChapterNumberAsc(UUID translationId);
+
+    Optional<ChapterTranslation> findByTranslationIdAndChapterNumber(UUID translationId, Integer chapterNumber);
 
     @Query("select c.chapterNumber from ChapterTranslation c where c.translationId = :translationId")
     List<Integer> findChapterNumbers(UUID translationId);

@@ -6,6 +6,9 @@ import com.ffreader.api.domain.FanficStatus;
 import com.ffreader.api.dto.CreateFanficRequest;
 import com.ffreader.api.repository.ChapterRepository;
 import com.ffreader.api.repository.FanficRepository;
+import com.ffreader.api.repository.ReadingPositionRepository;
+import com.ffreader.api.service.ReaderService;
+import com.ffreader.api.service.SettingsService;
 import com.ffreader.api.service.FanficParsingService;
 import com.ffreader.api.service.FanficService;
 import com.ffreader.api.service.scraper.FanficScraperService;
@@ -67,6 +70,9 @@ class FanficReparseIT {
         registry.add("ffreader.storage.extraction-dir", () -> storage.resolve("extractions").toString());
         registry.add("ffreader.storage.pdf-dir", () -> storage.resolve("pdfs").toString());
         registry.add("ffreader.audio.dir", () -> storage.resolve("audio").toString());
+        // Scenarios start without the library's defaults; the one about them turns them on.
+        registry.add("ffreader.defaults.translate-languages", () -> "");
+        registry.add("ffreader.defaults.narrate", () -> "false");
     }
 
     @MockitoBean WebDriverFactory webDriverFactory;
@@ -80,6 +86,9 @@ class FanficReparseIT {
     @Autowired ChapterRepository chapterRepository;
     @Autowired TranslationService translationService;
     @Autowired AudioService audioService;
+    @Autowired SettingsService settingsService;
+    @Autowired ReaderService readerService;
+    @Autowired ReadingPositionRepository readingPositionRepository;
 
     private String url;
     private UUID createdId;
@@ -229,6 +238,40 @@ class FanficReparseIT {
 
         assertThat(audioService.list(createdId)).isEmpty();
         assertThat(file).doesNotExist();
+    }
+
+    @Test
+    void aNewStoryIsTranslatedNarratedAndReadableAsTheLibrarySettingsSay() {
+        mockSpeech();
+        when(translationProvider.translate(any(), any())).thenAnswer(call ->
+                call.<List<String>>getArgument(0).stream().map(text -> "UK " + text).toList());
+        settingsService.update(List.of("uk"), true);
+        try {
+            submitAndAwaitParsed();
+
+            await().atMost(Duration.ofSeconds(60)).until(() ->
+                    translationService.list(createdId).stream().anyMatch(t -> t.getStatus() == TranslationStatus.TRANSLATED)
+                            && audioService.list(createdId).size() == 2
+                            && audioService.list(createdId).stream().allMatch(a -> a.getStatus() == AudioStatus.READY));
+            assertThat(fanficRepository.findById(createdId).orElseThrow().isDefaultsPending()).isFalse();
+            assertThat(audioService.get(createdId, "uk").getVoice()).isEqualTo("uk_UA-tetiana-high");
+
+            ReaderService.Book original = readerService.book(createdId, "original");
+            assertThat(original.chapters()).extracting(ReaderService.ChapterHeading::number).containsExactly(1, 2);
+            assertThat(String.join(" ", readerService.chapter(createdId, "original", 1).paragraphs())).contains("first");
+            ReaderService.Book translated = readerService.book(createdId, "uk");
+            assertThat(translated.chapters()).hasSize(2);
+            assertThat(readerService.chapter(createdId, "uk", 2).paragraphs()).allMatch(p -> p.startsWith("UK "));
+
+            readerService.savePosition(createdId, "uk", 2, 3, 0.75);
+            readerService.savePosition(createdId, "uk", 2, 5, 0.8);
+            assertThat(readerService.book(createdId, "uk").position().getParagraph()).isEqualTo(5);
+
+            translationService.delete(createdId, "uk");
+            assertThat(readingPositionRepository.findByFanficIdAndSource(createdId, "uk")).isEmpty();
+        } finally {
+            settingsService.update(List.of(), false);
+        }
     }
 
     private void mockSpeech() {
