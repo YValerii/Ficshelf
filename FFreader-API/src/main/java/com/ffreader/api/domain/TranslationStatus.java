@@ -10,5 +10,7 @@ public enum TranslationStatus {
     /** Some chapters are translated, or PDF generation failed; see errorMessage. */
     TRANSLATED_PARTIALLY,
     /** Nothing could be translated; see errorMessage. */
-    FAILED
+    FAILED,
+    /** Stopped on request. Chapters translated until then are kept; translating again continues from there. */
+    CANCELLED
 }

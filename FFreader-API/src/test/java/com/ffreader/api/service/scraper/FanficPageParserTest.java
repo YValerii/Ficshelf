@@ -202,6 +202,62 @@ class FanficPageParserTest {
         return parser.parseInfo(page("Rated: Fiction T - English - " + genre + " - Chapters: 1 - id: 1")).genre();
     }
 
+    @Test
+    void readsUpdatedAndPublishedDatesByTheirLabels() {
+        ScrapedFanficInfo info = parser.parseInfo(page("""
+                Rated: Fiction T - English - Chapters: 3 - Updated: <span data-xutime="2000">Jan 1</span>
+                 - Published: <span data-xutime="1000">Dec 1</span> - Status: Complete - id: 1
+                """));
+
+        assertThat(info.updatedAt()).isEqualTo(Instant.ofEpochSecond(2000));
+        assertThat(info.publishedAt()).isEqualTo(Instant.ofEpochSecond(1000));
+        assertThat(info.completed()).isTrue();
+    }
+
+    @Test
+    void leavesTheUpdateDateEmptyForAStoryNeverUpdated() {
+        ScrapedFanficInfo info = parser.parseInfo(page(FULL_META));
+
+        assertThat(info.updatedAt()).isNull();
+        assertThat(info.completed()).isFalse();
+    }
+
+    @Test
+    void readsTheCategoryAndFandomFromTheBreadcrumb() {
+        Document doc = Jsoup.parse("""
+                <div id="pre_story_links"><span class="lc-left">
+                  <a class="xcontrast_txt" href="/book/">Books</a><span class="icon-chevron-right"></span>
+                  <a class="xcontrast_txt" href="/book/Harry-Potter/">Harry Potter</a>
+                </span></div>
+                <div id="profile_top">
+                  <b class="xcontrast_txt">T</b>
+                  <span class="xgray xcontrast_txt">Rated: Fiction T - English - id: 1</span>
+                </div>
+                """);
+
+        ScrapedFanficInfo info = parser.parseInfo(doc);
+
+        assertThat(info.category()).isEqualTo("Books");
+        assertThat(info.fandom()).isEqualTo("Harry Potter");
+    }
+
+    @Test
+    void namesACrossoverByItsFandoms() {
+        Document doc = Jsoup.parse("""
+                <div id="pre_story_links"><span class="lc-left">
+                  <a href="/crossovers/">Crossover</a>
+                  <a href="/Harry-Potter-and-Naruto-crossovers/224/1402/">Harry Potter + Naruto Crossover</a>
+                </span></div>
+                <b class="xcontrast_txt">T</b>
+                <span class="xgray xcontrast_txt">Rated: Fiction T - English - id: 1</span>
+                """);
+
+        ScrapedFanficInfo info = parser.parseInfo(doc);
+
+        assertThat(info.category()).isEqualTo("Crossover");
+        assertThat(info.fandom()).isEqualTo("Harry Potter + Naruto");
+    }
+
     private static Document page(String meta) {
         return Jsoup.parse("""
                 <div id="profile_top">

@@ -71,6 +71,7 @@ public class FanficResponseMapper {
     }
 
     private boolean isChecking(Fanfic fanfic) {
-        return fanfic.getId() != null && jobRegistry.isRunning(fanfic.getId(), JobRegistry.StoryJob.CHECK);
+        return fanfic.getId() != null && (jobRegistry.isRunning(fanfic.getId(), JobRegistry.StoryJob.CHECK)
+                || jobRegistry.isRefreshingInfo(fanfic.getId()));
     }
 }

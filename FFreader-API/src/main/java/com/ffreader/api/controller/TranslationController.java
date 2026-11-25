@@ -49,6 +49,13 @@ public class TranslationController {
         return ResponseEntity.accepted().body(TranslationResponse.from(translation, fanfic.getLoadedChaptersCount()));
     }
 
+    /** Stops a queued or running translation; what it translated so far is kept. */
+    @PostMapping("/fanfics/{id}/translations/{language}/cancel")
+    public TranslationResponse cancel(@PathVariable UUID id, @PathVariable String language) {
+        var translation = translationService.cancel(id, language);
+        return TranslationResponse.from(translation, fanficService.get(id).getLoadedChaptersCount());
+    }
+
     @DeleteMapping("/fanfics/{id}/translations/{language}")
     public ResponseEntity<Void> delete(@PathVariable UUID id, @PathVariable String language) {
         translationService.delete(id, language);

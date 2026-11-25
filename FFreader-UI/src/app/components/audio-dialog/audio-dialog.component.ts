@@ -34,7 +34,8 @@ interface Edition {
   chapters: number;
 }
 
-const QUALITY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2, x_low: 3 };
+/** Edge's online neural voices sound the most natural, then Piper's by quality. */
+const QUALITY_RANK: Record<string, number> = { neural: 0, high: 1, medium: 2, low: 3, x_low: 4 };
 
 /** Chooses what to narrate and with which voice; closes with the choice. */
 @Component({
@@ -201,7 +202,7 @@ export class AudioDialogComponent {
 
   qualityLabel(voice: Voice): string {
     const key = `audio.quality.${voice.quality}` as const;
-    return ['high', 'medium', 'low', 'x_low'].includes(voice.quality)
+    return ['neural', 'high', 'medium', 'low', 'x_low'].includes(voice.quality)
       ? this.i18n.t(key as 'audio.quality.high')
       : voice.quality;
   }

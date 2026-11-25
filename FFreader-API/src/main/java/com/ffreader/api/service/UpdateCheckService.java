@@ -3,6 +3,8 @@ package com.ffreader.api.service;
 import com.ffreader.api.config.FfreaderProperties;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
+import com.ffreader.api.domain.JobOutcome;
+import com.ffreader.api.domain.JobType;
 import com.ffreader.api.exception.FanficBusyException;
 import com.ffreader.api.exception.FanficNotFoundException;
 import com.ffreader.api.repository.FanficRepository;
@@ -17,6 +19,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
@@ -42,13 +45,24 @@ public class UpdateCheckService {
     private final Executor executor;
     private final boolean scheduledChecksEnabled;
     private final AtomicBoolean checkingAll = new AtomicBoolean();
+    private final JobHistory jobHistory;
+
+    /** What one check found; error is null when it worked. */
+    record CheckResult(Fanfic fanfic, Integer known, Integer remote, String error) {
+
+        boolean hasNewChapters() {
+            return error == null && known != null && remote != null && remote > known;
+        }
+    }
 
     public UpdateCheckService(FanficRepository fanficRepository,
                               FanficScraperService scraperService,
                               WebDriverFactory webDriverFactory,
                               JobRegistry jobRegistry,
                               @Qualifier("updateCheckExecutor") Executor executor,
-                              FfreaderProperties properties) {
+                              FfreaderProperties properties,
+                              JobHistory jobHistory) {
+        this.jobHistory = jobHistory;
         this.fanficRepository = fanficRepository;
         this.scraperService = scraperService;
         this.webDriverFactory = webDriverFactory;
@@ -68,7 +82,7 @@ public class UpdateCheckService {
                     + " is being loaded or translated. Try again when it has finished.");
         }
         try {
-            executor.execute(() -> checkReserved(fanficId));
+            executor.execute(() -> record(checkReserved(fanficId)));
         } catch (RejectedExecutionException e) {
             jobRegistry.releaseStory(fanficId);
             throw e;
@@ -114,25 +128,60 @@ public class UpdateCheckService {
         }
     }
 
-    /** Stories that are busy are skipped; the next round picks them up. */
+    /**
+     * Stories that are busy are skipped; the next round picks them up. The history gets one entry
+     * for the whole round: how many stories were checked, how many have new chapters, and which failed.
+     */
     void checkAll() {
         List<UUID> ids = fanficRepository.findByStatusIn(CHECKABLE).stream().map(Fanfic::getId).toList();
+        UUID runId = jobHistory.start(JobType.CHECK_ALL, null, null, null);
         int checked = 0;
-        for (UUID id : ids) {
-            if (jobRegistry.tryReserveStory(id, JobRegistry.StoryJob.CHECK)) {
-                checkReserved(id);
-                checked++;
+        int withNewChapters = 0;
+        List<String> failures = new ArrayList<>();
+        try {
+            for (UUID id : ids) {
+                if (jobRegistry.tryReserveStory(id, JobRegistry.StoryJob.CHECK)) {
+                    CheckResult result = checkReserved(id);
+                    checked++;
+                    if (result == null) {
+                        continue;
+                    }
+                    if (result.hasNewChapters()) {
+                        withNewChapters++;
+                    }
+                    if (result.error() != null) {
+                        failures.add(titleOf(result.fanfic()) + ": " + result.error());
+                    }
+                }
             }
+        } finally {
+            JobOutcome outcome = failures.isEmpty() ? JobOutcome.SUCCEEDED
+                    : failures.size() >= checked ? JobOutcome.FAILED : JobOutcome.PARTIAL;
+            jobHistory.finish(runId, null, new JobHistory.Result(outcome, withNewChapters, checked, failures.size(),
+                    failures.isEmpty() ? null : String.join("\n", failures)));
         }
         log.info("Checked {} of {} stories for new chapters", checked, ids.size());
     }
 
+    private void record(CheckResult result) {
+        if (result == null) {
+            return;
+        }
+        jobHistory.record(JobType.CHECK, result.fanfic(), null, JobHistory.Result.of(
+                result.error() == null ? JobOutcome.SUCCEEDED : JobOutcome.FAILED,
+                result.known(), result.remote(), result.error()));
+    }
+
+    private static String titleOf(Fanfic fanfic) {
+        return fanfic.getTitle() != null ? fanfic.getTitle() : fanfic.getSourceUrl();
+    }
+
     /** The caller holds the story's reservation, which this gives up when done. */
-    private void checkReserved(UUID fanficId) {
+    private CheckResult checkReserved(UUID fanficId) {
         try {
             Fanfic fanfic = fanficRepository.findById(fanficId).orElse(null);
             if (fanfic == null) {
-                return;
+                return null;
             }
             try {
                 FanficUrl url = FanficUrl.parse(fanfic.getSourceUrl());
@@ -149,6 +198,8 @@ public class UpdateCheckService {
             }
             fanfic.setLastCheckedAt(Instant.now());
             fanficRepository.save(fanfic);
+            return new CheckResult(fanfic, fanfic.getChaptersCount(), fanfic.getRemoteChaptersCount(),
+                    fanfic.getUpdateCheckError());
         } finally {
             jobRegistry.releaseStory(fanficId);
         }

@@ -13,6 +13,29 @@
         @if (story.characters) {
           <p class="card__tags card__tags--characters">{{ story.characters }}</p>
         }
+        @if (story.fandom || story.pairings.length > 0 || story.completed) {
+          <div class="card__meta">
+            @if (story.fandom) {
+              <button type="button" class="meta-chip"
+                      [matTooltip]="i18n.t('card.filterBy', { value: story.fandom })"
+                      (click)="filterBy({ fandom: [story.fandom] })">
+                <mat-icon aria-hidden="true">category</mat-icon>{{ story.fandom }}
+              </button>
+            }
+            @for (pairing of story.pairings; track pairing) {
+              <button type="button" class="meta-chip meta-chip--pairing"
+                      [matTooltip]="i18n.t('card.filterBy', { value: pairing })"
+                      (click)="filterBy({ pairing })">
+                <mat-icon aria-hidden="true">favorite</mat-icon>{{ pairing }}
+              </button>
+            }
+            @if (story.completed) {
+              <span class="meta-badge">
+                <mat-icon aria-hidden="true">task_alt</mat-icon>{{ i18n.t('card.complete') }}
+              </span>
+            }
+          </div>
+        }
       </div>
       <app-status-badge [status]="story.status" />
     </header>
@@ -72,8 +95,8 @@
                       [matMenuTriggerFor]="translationMenu"
                       [matMenuTriggerData]="{ translation }"
                       [attr.aria-label]="translationLabel(translation)"
-                      [matTooltip]="translation.errorMessage || (translation.outdated ? i18n.t('card.translationOutdated') : '')"
-                      [matTooltipDisabled]="!translation.errorMessage && !translation.outdated">
+                      [matTooltip]="translationTooltip(translation)"
+                      [matTooltipDisabled]="!translationTooltip(translation)">
                 <mat-icon aria-hidden="true" [class.spin]="translation.status === 'TRANSLATING'">
                   {{ translation.outdated ? 'update' : translationIcon(translation) }}
                 </mat-icon>
@@ -125,6 +148,12 @@
         }
         @if (story.publishedAt) {
           <li><mat-icon aria-hidden="true">event</mat-icon>{{ story.publishedAt | date: 'mediumDate' : undefined : i18n.locale() }}</li>
+        }
+        @if (story.siteUpdatedAt) {
+          @let updated = story.siteUpdatedAt | date: 'mediumDate' : undefined : i18n.locale();
+          <li [matTooltip]="i18n.t('card.siteUpdated', { date: updated ?? '' })">
+            <mat-icon aria-hidden="true">update</mat-icon>{{ updated }}
+          </li>
         }
         @if (lastRead(); as last) {
           <li class="card__stat--reading"
@@ -236,6 +265,10 @@
     <mat-icon aria-hidden="true">sync</mat-icon>
     <span>{{ i18n.t('card.checkUpdates') }}</span>
   </button>
+  <button mat-menu-item type="button" [disabled]="loading() || story.checkingForUpdates" (click)="emit('refreshInfo')">
+    <mat-icon aria-hidden="true">info</mat-icon>
+    <span>{{ i18n.t('card.refreshInfo') }}</span>
+  </button>
   <button mat-menu-item type="button" [disabled]="busy() || translationBusy()" (click)="emit('reload')">
     <mat-icon aria-hidden="true">restart_alt</mat-icon>
     <span>{{ i18n.t('card.reload') }}</span>
@@ -263,7 +296,17 @@
         <span>{{ i18n.t('card.translationDownload') }}</span>
       </a>
     }
-    @if (translation.outdated) {
+    @if (isRunning(translation)) {
+      <button mat-menu-item type="button" (click)="emit('cancelTranslation', translation.language)">
+        <mat-icon aria-hidden="true">stop_circle</mat-icon>
+        <span>{{ i18n.t('card.translationCancel') }}</span>
+      </button>
+    } @else if (translation.status === 'CANCELLED') {
+      <button mat-menu-item type="button" [disabled]="busy()" (click)="emit('translateLanguage', translation.language)">
+        <mat-icon aria-hidden="true">play_circle</mat-icon>
+        <span>{{ i18n.t('card.translationResume') }}</span>
+      </button>
+    } @else if (translation.outdated) {
       <button mat-menu-item type="button" [disabled]="busy()" (click)="emit('translateLanguage', translation.language)">
         <mat-icon aria-hidden="true">update</mat-icon>
         <span>{{ i18n.t('card.translationUpdate') }}</span>
@@ -308,7 +351,17 @@
         <span>{{ i18n.t('card.audioDownload') }}</span>
       </a>
     }
-    @if (audiobook.outdated) {
+    @if (isAudioRunning(audiobook)) {
+      <button mat-menu-item type="button" (click)="emitAudio('cancelAudio', audiobook.source)">
+        <mat-icon aria-hidden="true">stop_circle</mat-icon>
+        <span>{{ i18n.t('card.audioCancel') }}</span>
+      </button>
+    } @else if (audiobook.status === 'CANCELLED') {
+      <button mat-menu-item type="button" [disabled]="busy()" (click)="emitAudio('regenerateAudio', audiobook.source)">
+        <mat-icon aria-hidden="true">play_circle</mat-icon>
+        <span>{{ i18n.t('card.audioResume') }}</span>
+      </button>
+    } @else if (audiobook.outdated) {
       <button mat-menu-item type="button" [disabled]="busy()" (click)="emitAudio('regenerateAudio', audiobook.source)">
         <mat-icon aria-hidden="true">update</mat-icon>
         <span>{{ i18n.t('card.audioUpdate') }}</span>

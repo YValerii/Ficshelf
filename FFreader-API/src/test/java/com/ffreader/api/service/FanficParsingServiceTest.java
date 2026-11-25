@@ -2,6 +2,8 @@ package com.ffreader.api.service;
 
 import com.ffreader.api.domain.Chapter;
 import com.ffreader.api.domain.Fanfic;
+import com.ffreader.api.domain.JobOutcome;
+import com.ffreader.api.domain.JobType;
 import com.ffreader.api.domain.FanficStatus;
 import com.ffreader.api.exception.FanficScrapeException;
 import com.ffreader.api.repository.ChapterRepository;
@@ -40,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -66,6 +69,8 @@ class FanficParsingServiceTest {
 
     private final List<WebDriver> drivers = new ArrayList<>();
     private final Fanfic fanfic = new Fanfic();
+    private final JobHistory jobHistory = mock(JobHistory.class);
+    private final UUID runId = UUID.randomUUID();
     private FanficParsingService service;
 
     @BeforeEach
@@ -86,7 +91,7 @@ class FanficParsingServiceTest {
 
         service = new FanficParsingService(fanficRepository, chapterRepository, scraperService,
                 webDriverFactory, extractionFileService, pdfGeneratorService, new JobRegistry(), translationService, audioService,
-                libraryDefaultsService);
+                libraryDefaultsService, jobHistory);
     }
 
     @Test
@@ -100,6 +105,33 @@ class FanficParsingServiceTest {
         assertThat(drivers).hasSize(3);
         drivers.forEach(driver -> verify(driver).quit());
         assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.PARSED);
+    }
+
+    @Test
+    void recordsAFirstLoadInTheHistory() {
+        when(jobHistory.start(eq(JobType.LOAD), any(Fanfic.class), isNull())).thenReturn(runId);
+        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+        when(scraperService.fetchChapterContent(any(), any(), anyInt()))
+                .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>text</p>"));
+
+        service.parseAsync(ID);
+
+        verify(jobHistory).finish(eq(runId), any(), eq(JobHistory.Result.of(JobOutcome.SUCCEEDED, 2, 2, null)));
+    }
+
+    @Test
+    void recordsAFailedUpdateWithItsReason() {
+        fanfic.setChaptersCount(2);
+        fanfic.setLoadedChaptersCount(2);
+        when(jobHistory.start(eq(JobType.UPDATE), any(Fanfic.class), isNull())).thenReturn(runId);
+        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+
+        service.parseAsync(ID, ParseMode.MISSING);
+
+        ArgumentCaptor<JobHistory.Result> result = ArgumentCaptor.forClass(JobHistory.Result.class);
+        verify(jobHistory).finish(eq(runId), any(), result.capture());
+        assertThat(result.getValue().outcome()).isIn(JobOutcome.FAILED, JobOutcome.PARTIAL);
+        assertThat(result.getValue().message()).contains("blocked");
     }
 
     @Test

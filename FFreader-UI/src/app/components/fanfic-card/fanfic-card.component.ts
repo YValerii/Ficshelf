@@ -11,6 +11,7 @@ import { I18nService } from '../../i18n/i18n.service';
 import {
   Audiobook,
   Fanfic,
+  FanficFilter,
   isAudioRunning,
   isPlayable,
   isStoryBusy,
@@ -35,7 +36,10 @@ export type FanficActionType =
   | 'deleteTranslation'
   | 'audio'
   | 'regenerateAudio'
-  | 'deleteAudio';
+  | 'deleteAudio'
+  | 'refreshInfo'
+  | 'cancelTranslation'
+  | 'cancelAudio';
 
 export interface FanficAction {
   type: FanficActionType;
@@ -57,7 +61,8 @@ const AUDIO_ICONS: Record<Audiobook['status'], string> = {
   GENERATING: 'sync',
   READY: 'headphones',
   READY_PARTIALLY: 'warning',
-  FAILED: 'error'
+  FAILED: 'error',
+  CANCELLED: 'stop_circle'
 };
 
 const TRANSLATION_ICONS: Record<Translation['status'], string> = {
@@ -65,7 +70,8 @@ const TRANSLATION_ICONS: Record<Translation['status'], string> = {
   TRANSLATING: 'sync',
   TRANSLATED: 'check_circle',
   TRANSLATED_PARTIALLY: 'warning',
-  FAILED: 'error'
+  FAILED: 'error',
+  CANCELLED: 'stop_circle'
 };
 
 @Component({
@@ -232,6 +238,25 @@ export class FanficCardComponent {
     return read.sort((a, b) => b.position!.updatedAt.localeCompare(a.position!.updatedAt))[0] ?? null;
   });
 
+  /** Shows only stories like this one in some respect, such as its fandom or a pairing. */
+  filterBy(change: Partial<FanficFilter>): void {
+    this.store.updateFilter(change);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  translationTooltip(translation: Translation): string {
+    if (translation.errorMessage) {
+      return translation.errorMessage;
+    }
+    if (translation.status === 'CANCELLED') {
+      return this.i18n.t('card.translationStopped', {
+        done: translation.translatedChaptersCount,
+        total: translation.totalChapters
+      });
+    }
+    return translation.outdated ? this.i18n.t('card.translationOutdated') : '';
+  }
+
   read(source: string): void {
     this.reader.open(this.fanfic(), source);
   }
@@ -315,6 +340,9 @@ export class FanficCardComponent {
   audioTooltip(audiobook: Audiobook): string {
     if (audiobook.errorMessage) {
       return audiobook.errorMessage;
+    }
+    if (audiobook.status === 'CANCELLED') {
+      return this.i18n.t('card.audioStopped', { done: audiobook.generatedChaptersCount, total: audiobook.totalChapters });
     }
     if (audiobook.outdated) {
       return this.i18n.t('card.audioOutdated');

@@ -50,7 +50,7 @@ class ResponseMappingTest {
 
         assertThat(FanficResponse.from(fanfic)).isEqualTo(new FanficResponse(
                 id, "url", "123", "title", "description", "T", "English", "Romance", "A., B.",
-                5, 4, 1000, 1, 2, 3, published, FanficStatus.FAILED, "error", false,
+                null, null, List.of(), false, null, 5, 4, 1000, 1, 2, 3, published, FanficStatus.FAILED, "error", false,
                 fanfic.getCreatedAt(), updated, 7, 2, 3, updated, "blocked", false, List.of(), List.of(), List.of()));
     }
 

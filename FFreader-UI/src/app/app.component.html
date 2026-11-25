@@ -2,10 +2,12 @@
 
 <header class="app-bar">
   <div class="app-bar__inner">
-    <div class="brand">
+    <a class="brand" routerLink="/" [attr.aria-label]="i18n.t('nav.library')">
       <span class="brand__mark"><mat-icon aria-hidden="true">auto_stories</mat-icon></span>
       <span class="brand__name">FFreader</span>
-    </div>
+    </a>
+
+    <app-add-fanfic-form class="app-bar__add" />
 
     <div class="app-bar__actions">
       <button matButton type="button" class="lang-button"
@@ -27,6 +29,13 @@
         }
       </mat-menu>
 
+      <a matIconButton routerLink="/history" routerLinkActive="nav-button--active"
+         ariaCurrentWhenActive="page"
+         [matTooltip]="i18n.t('nav.history')"
+         [attr.aria-label]="i18n.t('nav.history')">
+        <mat-icon aria-hidden="true">history</mat-icon>
+      </a>
+
       <button matIconButton type="button"
               [matTooltip]="i18n.t('settings.title')"
               [attr.aria-label]="i18n.t('settings.title')"
@@ -45,23 +54,7 @@
 </header>
 
 <main id="main" class="page" tabindex="-1" [class.page--with-player]="!!player.session()">
-  <section class="hero" aria-labelledby="hero-title">
-    <h1 id="hero-title">{{ i18n.t('hero.title') }}</h1>
-    <p>{{ i18n.t('hero.subtitle') }}</p>
-    <app-add-fanfic-form />
-  </section>
-
-  <app-fanfic-list
-    [fanfics]="store.fanfics()"
-    [totalElements]="store.totalElements()"
-    [pageIndex]="store.pageIndex()"
-    [pageSize]="store.pageSize()"
-    [loading]="store.loading()"
-    [failed]="store.failed()"
-    (pageChange)="onPageChange($event)"
-    (retry)="store.refresh()"
-    (checkAll)="onCheckAll()"
-    (action)="onAction($event)" />
+  <router-outlet />
 </main>
 
 <app-reader />

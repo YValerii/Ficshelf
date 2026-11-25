@@ -3,7 +3,11 @@ package com.ffreader.api.service;
 import com.ffreader.api.domain.Chapter;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
+import com.ffreader.api.domain.JobOutcome;
+import com.ffreader.api.domain.JobType;
+import com.ffreader.api.domain.Pairings;
 import com.ffreader.api.dto.CreateFanficRequest;
+import com.ffreader.api.dto.FanficFacetsResponse;
 import com.ffreader.api.exception.FanficBusyException;
 import com.ffreader.api.exception.FanficNotFoundException;
 import com.ffreader.api.exception.PdfNotReadyException;
@@ -23,6 +27,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.UUID;
 
@@ -36,13 +42,16 @@ public class FanficService {
     private final FanficParsingService parsingService;
     private final TranslationService translationService;
     private final AudioService audioService;
+    private final JobHistory jobHistory;
 
     public FanficService(FanficRepository fanficRepository,
                           ChapterRepository chapterRepository,
                           ExtractionFileService extractionFileService,
                           FanficParsingService parsingService,
                           TranslationService translationService,
-                          AudioService audioService) {
+                          AudioService audioService,
+                          JobHistory jobHistory) {
+        this.jobHistory = jobHistory;
         this.fanficRepository = fanficRepository;
         this.chapterRepository = chapterRepository;
         this.extractionFileService = extractionFileService;
@@ -134,6 +143,66 @@ public class FanficService {
     }
 
     @Transactional(readOnly = true)
+    public Page<Fanfic> list(FanficFilter filter, Pageable pageable) {
+        return fanficRepository.findAll(filter.toSpecification(), pageable);
+    }
+
+    /** Every value the library's stories have for each filter, most common first. */
+    @Transactional(readOnly = true)
+    public FanficFacetsResponse facets() {
+        Map<String, Long> categories = new HashMap<>();
+        Map<String, Long> fandoms = new HashMap<>();
+        Map<String, Long> genres = new HashMap<>();
+        Map<String, Long> ratings = new HashMap<>();
+        Map<String, Long> languages = new HashMap<>();
+        Map<String, Long> characters = new HashMap<>();
+        Map<String, Long> pairings = new HashMap<>();
+        for (Fanfic f : fanficRepository.findAll()) {
+            count(categories, f.getCategory());
+            count(fandoms, f.getFandom());
+            count(ratings, f.getRating());
+            count(languages, f.getLanguage());
+            splitGenres(f.getGenre()).forEach(g -> count(genres, g));
+            Pairings.characters(f.getCharacters()).forEach(c -> count(characters, c));
+            Pairings.decode(f.getPairings()).forEach(p -> count(pairings, p));
+        }
+        return new FanficFacetsResponse(sorted(categories), sorted(fandoms), sorted(genres), sorted(ratings),
+                sorted(languages), sorted(characters), sorted(pairings));
+    }
+
+    /** "Romance/Hurt/Comfort" is two genres; "Hurt/Comfort" is one of them. */
+    static List<String> splitGenres(String genre) {
+        if (genre == null || genre.isBlank()) {
+            return List.of();
+        }
+        String marked = genre.replace(HURT_COMFORT, "Hurt+Comfort");
+        List<String> genres = new ArrayList<>();
+        for (String part : marked.split("/")) {
+            String name = part.replace("Hurt+Comfort", HURT_COMFORT).strip();
+            if (!name.isEmpty()) {
+                genres.add(name);
+            }
+        }
+        return genres;
+    }
+
+    private static final String HURT_COMFORT = "Hurt/Comfort";
+
+    private static void count(Map<String, Long> counts, String value) {
+        if (value != null && !value.isBlank()) {
+            counts.merge(value.strip(), 1L, Long::sum);
+        }
+    }
+
+    private static List<FanficFacetsResponse.Facet> sorted(Map<String, Long> counts) {
+        return counts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed()
+                        .thenComparing(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER)))
+                .map(e -> new FanficFacetsResponse.Facet(e.getKey(), e.getValue()))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public Fanfic get(UUID id) {
         return fanficRepository.findById(id).orElseThrow(() -> new FanficNotFoundException(id));
     }
@@ -164,6 +233,11 @@ public class FanficService {
             }
 
             fanficRepository.delete(fanfic);
+            jobHistory.record(JobType.DELETE, fanfic, null, JobHistory.Result.of(JobOutcome.SUCCEEDED, null, null, null));
+        } catch (RuntimeException e) {
+            jobHistory.record(JobType.DELETE, fanfic, null, JobHistory.Result.of(JobOutcome.FAILED, null, null,
+                    e.getMessage()));
+            throw e;
         } finally {
             parsingService.release(id);
         }

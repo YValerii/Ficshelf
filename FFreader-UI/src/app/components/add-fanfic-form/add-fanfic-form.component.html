@@ -1,23 +1,25 @@
-<form class="add-form" [formGroup]="form" (ngSubmit)="submit()" novalidate>
-  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="add-form__field">
-    <mat-label>{{ i18n.t('form.label') }}</mat-label>
-    <mat-icon matPrefix aria-hidden="true">link</mat-icon>
-    <input matInput type="url" formControlName="url" inputmode="url" autocomplete="off"
-           placeholder="https://www.fanfiction.net/s/14585136/1/For-Her">
-    @if (url.hasError('storyUrl')) {
-      <mat-error>{{ i18n.t('form.invalid') }}</mat-error>
-    } @else if (url.hasError('server') && serverError(); as key) {
-      <mat-error>{{ i18n.t(key) }}</mat-error>
-    }
-  </mat-form-field>
+<form class="add-form" [formGroup]="form" (ngSubmit)="submit()" novalidate
+      [class.add-form--invalid]="url.invalid && url.touched">
+  <label class="add-form__field" [matTooltip]="errorText() ?? ''" [matTooltipDisabled]="!errorText()">
+    <mat-icon class="add-form__icon" aria-hidden="true">link</mat-icon>
+    <span class="visually-hidden">{{ i18n.t('form.label') }}</span>
+    <input class="add-form__input" type="url" formControlName="url" inputmode="url" autocomplete="off"
+           [placeholder]="i18n.t('form.placeholder')"
+           [attr.aria-invalid]="url.invalid && url.touched"
+           [attr.aria-describedby]="errorText() ? 'add-form-error' : null">
+  </label>
+  @if (errorText(); as text) {
+    <span id="add-form-error" class="visually-hidden" role="alert">{{ text }}</span>
+  }
 
-  <button matButton="filled" type="submit" class="add-form__submit"
-          [disabled]="submitting() || !urlValue().trim()">
+  <button matIconButton type="submit" class="add-form__submit"
+          [disabled]="submitting() || !urlValue().trim()"
+          [matTooltip]="i18n.t(submitting() ? 'form.submitting' : 'form.submit')"
+          [attr.aria-label]="i18n.t(submitting() ? 'form.submitting' : 'form.submit')">
     @if (submitting()) {
-      <mat-spinner matButtonIcon diameter="18" aria-hidden="true" />
+      <mat-spinner diameter="18" aria-hidden="true" />
     } @else {
       <mat-icon aria-hidden="true">add</mat-icon>
     }
-    {{ i18n.t(submitting() ? 'form.submitting' : 'form.submit') }}
   </button>
 </form>

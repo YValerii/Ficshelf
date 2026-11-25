@@ -25,11 +25,14 @@ public class StartupRecovery {
     private final FanficService fanficService;
     private final TranslationService translationService;
     private final AudioService audioService;
+    private final JobHistory jobHistory;
 
     public StartupRecovery(FanficRepository fanficRepository,
                            FanficService fanficService,
                            TranslationService translationService,
-                           AudioService audioService) {
+                           AudioService audioService,
+                           JobHistory jobHistory) {
+        this.jobHistory = jobHistory;
         this.fanficRepository = fanficRepository;
         this.fanficService = fanficService;
         this.translationService = translationService;
@@ -38,6 +41,11 @@ public class StartupRecovery {
 
     @EventListener(ApplicationReadyEvent.class)
     public void resumeInterruptedJobs() {
+        // Before anything resumes, so only the runs the shutdown cut short are marked.
+        int interruptedRuns = jobHistory.markInterrupted();
+        if (interruptedRuns > 0) {
+            log.info("Marked {} job runs as interrupted by the restart", interruptedRuns);
+        }
         List<Fanfic> interrupted = fanficRepository.findByStatusIn(EnumSet.of(FanficStatus.PENDING, FanficStatus.PARSING));
         for (Fanfic fanfic : interrupted) {
             try {

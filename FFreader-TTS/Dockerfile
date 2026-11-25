@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 
-RUN pip install --no-cache-dir piper-tts==1.8.0 lameenc==1.9.0 \
+RUN pip install --no-cache-dir piper-tts==1.8.0 lameenc==1.9.0 "edge-tts>=7.0,<8" \
     && useradd --create-home tts \
     && mkdir /data \
     && chown tts:tts /data

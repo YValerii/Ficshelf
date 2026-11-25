@@ -42,6 +42,50 @@ class ChapterTranslatorTest {
         return new ChapterTranslator(provider, settings, sleeps::add);
     }
 
+    /** Records the full requests, to see the source language and context. */
+    private static class RecordingProvider extends FakeProvider {
+        final List<TranslationRequest> full = new ArrayList<>();
+
+        @Override
+        public List<String> translate(TranslationRequest request) {
+            full.add(request);
+            return translate(request.texts(), request.targetLanguage());
+        }
+    }
+
+    @Test
+    void sendsTheSourceLanguageAndThePrecedingParagraphsAsContext() {
+        RecordingProvider recording = new RecordingProvider();
+        var settings = new FfreaderProperties.Translation(null, null, null, null, null, 10, 1, 100, 0, true);
+        var translator = new ChapterTranslator(recording, settings, sleeps::add);
+
+        translator.translateText("aaaa\n\nbbbb\n\ncccc", "uk", new ChapterTranslator.Options("en", () -> { }));
+
+        assertThat(recording.full).extracting(TranslationRequest::sourceLanguage).containsOnly("en");
+        assertThat(recording.full.get(0).context()).isEmpty();
+        assertThat(recording.full.get(1).texts()).containsExactly("cccc");
+        assertThat(recording.full.get(1).context()).containsExactly("aaaa", "bbbb");
+    }
+
+    @Test
+    void leavesParagraphsWithoutLettersAsTheyAre() {
+        String result = translator(1000, 1).translateText("one\n\n* * *\n\n~~~\n\ntwo", "uk");
+
+        assertThat(result).isEqualTo("ONE\n\n* * *\n\n~~~\n\nTWO");
+        assertThat(provider.requests).containsExactly(List.of("one", "two"));
+    }
+
+    @Test
+    void stopsAtTheCheckpointBeforeARequest() {
+        var options = new ChapterTranslator.Options(null, () -> {
+            throw new IllegalStateException("cancelled");
+        });
+
+        assertThatThrownBy(() -> translator(1000, 1).translateText("one", "uk", options))
+                .hasMessage("cancelled");
+        assertThat(provider.requests).isEmpty();
+    }
+
     @Test
     void keepsParagraphBreaks() {
         String result = translator(1000, 1).translateText("one\n\ntwo\nlines\n\n\n\nthree", "uk");

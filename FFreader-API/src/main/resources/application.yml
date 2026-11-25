@@ -53,12 +53,16 @@ ffreader:
     # Narrate the original and every new translation, in each language's recommended voice.
     narrate: true
   translation:
-    # libretranslate (free, self-hosted; see docker-compose.yml) or deepl (needs deepl-api-key;
-    # the Free plan covers 500,000 characters a month).
+    # libretranslate (free, self-hosted; see docker-compose.yml), deepl (needs deepl-api-key;
+    # the Free plan covers 500,000 characters a month) or llm (a language model through an
+    # OpenAI-compatible API: free and local with Ollama, see README: Translations; best quality).
     provider: libretranslate
     libretranslate-url: http://localhost:5000
     libretranslate-api-key:
     deepl-api-key:
+    llm-url: http://localhost:11434/v1
+    llm-model: gemma3:12b
+    llm-api-key:
     # Target languages offered in the UI. With LibreTranslate, keep these in step with LT_LOAD_ONLY.
     languages: en,uk,pl,de,fr,es,it,pt,cs,nl,tr,ru,ja,ko
     max-chunk-chars: 3000

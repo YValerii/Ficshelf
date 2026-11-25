@@ -24,6 +24,8 @@ public interface AudiobookRepository extends JpaRepository<Audiobook, UUID> {
 
     List<Audiobook> findByStatusIn(Collection<AudioStatus> statuses);
 
+    long countByStatus(AudioStatus status);
+
     /** @return 1 if saved, 0 if there is no such audiobook */
     @Modifying
     @Transactional

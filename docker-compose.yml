@@ -41,6 +41,10 @@ services:
       FFREADER_TRANSLATION_PROVIDER: ${FFREADER_TRANSLATION_PROVIDER:-libretranslate}
       FFREADER_TRANSLATION_LIBRETRANSLATEURL: http://libretranslate:5000
       FFREADER_TRANSLATION_DEEPLAPIKEY: ${DEEPL_API_KEY:-}
+      # For FFREADER_TRANSLATION_PROVIDER=llm: the bundled Ollama by default, or any OpenAI-compatible API.
+      FFREADER_TRANSLATION_LLMURL: ${FFREADER_LLM_URL:-http://ollama:11434/v1}
+      FFREADER_TRANSLATION_LLMMODEL: ${FFREADER_LLM_MODEL:-gemma3:12b}
+      FFREADER_TRANSLATION_LLMAPIKEY: ${FFREADER_LLM_API_KEY:-}
       FFREADER_AUDIO_TTSURL: http://tts:5002
       FFREADER_AUDIO_DIR: /data/audio
     volumes:
@@ -67,15 +71,41 @@ services:
     volumes:
       - ltmodels:/home/libretranslate/.local
 
-  # Free, offline text-to-speech (Piper). Each voice is downloaded on first use (60-110 MB).
+  # Free text-to-speech: Microsoft Edge's online neural voices, and offline Piper voices, each
+  # downloaded on first use (60-110 MB). TTS_EDGE_ENABLED=false keeps everything offline.
   tts:
     build: ./FFreader-TTS
     restart: unless-stopped
+    environment:
+      TTS_EDGE_ENABLED: ${TTS_EDGE_ENABLED:-true}
+      # Which engine's voice is recommended for a language both have: edge or piper.
+      TTS_PREFERRED_ENGINE: ${TTS_PREFERRED_ENGINE:-edge}
     ports:
       # This machine only: lets an API started outside Docker (local development) reach it.
       - "127.0.0.1:${FFREADER_TTS_PORT:-5002}:5002"
     volumes:
       - ttsvoices:/data
+
+  # Optional, free and offline: a local language model for the best translations
+  # (FFREADER_TRANSLATION_PROVIDER=llm). Starts only with: docker compose --profile llm up -d
+  # Then download the model once: docker compose exec ollama ollama pull gemma3:12b
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    restart: unless-stopped
+    ports:
+      # This machine only: lets an API started outside Docker (local development) reach it.
+      - "127.0.0.1:${FFREADER_OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollamamodels:/root/.ollama
+    # With an NVIDIA GPU and the NVIDIA Container Toolkit, uncomment for much faster translations:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
 
   ui:
     build: ./FFreader-UI
@@ -96,3 +126,4 @@ volumes:
   apidata:
   ltmodels:
   ttsvoices:
+  ollamamodels:

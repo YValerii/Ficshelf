@@ -14,7 +14,9 @@ import com.ffreader.api.dto.FanficResponseMapper;
 import com.ffreader.api.repository.AudiobookRepository;
 import com.ffreader.api.repository.ReadingPositionRepository;
 import com.ffreader.api.repository.TranslationRepository;
+import com.ffreader.api.service.FanficFilter;
 import com.ffreader.api.service.FanficService;
+import com.ffreader.api.service.InfoRefreshService;
 import com.ffreader.api.service.JobRegistry;
 import com.ffreader.api.service.UpdateCheckService;
 import com.ffreader.api.service.scraper.FanficUrl;
@@ -74,6 +76,7 @@ class FanficControllerTest {
 
     @Mock FanficService fanficService;
     @Mock UpdateCheckService updateCheckService;
+    @Mock InfoRefreshService infoRefreshService;
     @Mock TranslationRepository translationRepository;
     @Mock AudiobookRepository audiobookRepository;
     @Mock ReadingPositionRepository readingPositionRepository;
@@ -83,7 +86,8 @@ class FanficControllerTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.standaloneSetup(new FanficController(
-                        fanficService, updateCheckService, new FanficResponseMapper(translationRepository, audiobookRepository, readingPositionRepository, new JobRegistry())))
+                        fanficService, updateCheckService, new FanficResponseMapper(translationRepository, audiobookRepository, readingPositionRepository, new JobRegistry()),
+                        infoRefreshService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();
@@ -122,12 +126,12 @@ class FanficControllerTest {
 
     @Test
     void listDefaultsToTenNewestFirst() throws Exception {
-        when(fanficService.list(any())).thenAnswer(call -> new PageImpl<>(List.of(), call.getArgument(0), 0));
+        when(fanficService.list(any(), any())).thenAnswer(call -> new PageImpl<>(List.of(), call.getArgument(1), 0));
 
         mvc.perform(get("/api/fanfics")).andExpect(status().isOk());
 
         ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
-        verify(fanficService).list(pageable.capture());
+        verify(fanficService).list(any(), pageable.capture());
         assertThat(pageable.getValue().getPageNumber()).isZero();
         assertThat(pageable.getValue().getPageSize()).isEqualTo(10);
         assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.DESC, "createdAt"));
@@ -136,7 +140,7 @@ class FanficControllerTest {
     @Test
     void listAppliesRequestedPageAndWrapsTheResult() throws Exception {
         Pageable requested = PageRequest.of(1, 2);
-        when(fanficService.list(any())).thenReturn(
+        when(fanficService.list(any(), any())).thenReturn(
                 new PageImpl<>(List.of(fanfic(FanficStatus.PARSED)), requested, 3));
 
         mvc.perform(get("/api/fanfics").param("page", "1").param("size", "2"))
@@ -147,6 +151,54 @@ class FanficControllerTest {
                 .andExpect(jsonPath("$.totalElements").value(3))
                 .andExpect(jsonPath("$.totalPages").value(2))
                 .andExpect(jsonPath("$.last").value(true));
+    }
+
+    @Test
+    void listBindsTheFilters() throws Exception {
+        when(fanficService.list(any(), any())).thenAnswer(call -> new PageImpl<>(List.of(), call.getArgument(1), 0));
+
+        mvc.perform(get("/api/fanfics")
+                        .param("q", "time travel")
+                        .param("fandom", "Harry Potter", "Naruto")
+                        .param("genre", "Romance")
+                        .param("pairing", "Daphne")
+                        .param("minWords", "10000")
+                        .param("completed", "true")
+                        .param("status", "PARSED"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<FanficFilter> filter = ArgumentCaptor.forClass(FanficFilter.class);
+        verify(fanficService).list(filter.capture(), any());
+        assertThat(filter.getValue().q()).isEqualTo("time travel");
+        assertThat(filter.getValue().fandom()).containsExactly("Harry Potter", "Naruto");
+        assertThat(filter.getValue().genre()).containsExactly("Romance");
+        assertThat(filter.getValue().pairing()).isEqualTo("Daphne");
+        assertThat(filter.getValue().minWords()).isEqualTo(10000);
+        assertThat(filter.getValue().maxWords()).isNull();
+        assertThat(filter.getValue().completed()).isTrue();
+        assertThat(filter.getValue().status()).containsExactly(FanficStatus.PARSED);
+    }
+
+    @Test
+    void listSortsOnlyByKnownFieldsAndKeepsTheOrderStable() throws Exception {
+        when(fanficService.list(any(), any())).thenAnswer(call -> new PageImpl<>(List.of(), call.getArgument(1), 0));
+
+        mvc.perform(get("/api/fanfics").param("sort", "words,desc").param("sort", "pdfPath,asc"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+        verify(fanficService).list(any(), pageable.capture());
+        assertThat(pageable.getValue().getSort())
+                .isEqualTo(Sort.by(Sort.Direction.DESC, "words").and(Sort.by(Sort.Direction.DESC, "createdAt")));
+    }
+
+    @Test
+    void refreshInfoIsAccepted() throws Exception {
+        when(infoRefreshService.requestRefresh(ID)).thenReturn(fanfic(FanficStatus.PARSED));
+
+        mvc.perform(post("/api/fanfics/{id}/refresh-info", ID))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.id").value(ID.toString()));
     }
 
     @Test
@@ -166,7 +218,7 @@ class FanficControllerTest {
         uk.setStatus(TranslationStatus.TRANSLATED);
         uk.setTranslatedChaptersCount(3);
         uk.setPdfPath("uk.pdf");
-        when(fanficService.list(any())).thenReturn(new PageImpl<>(List.of(fanfic), PageRequest.of(0, 10), 1));
+        when(fanficService.list(any(), any())).thenReturn(new PageImpl<>(List.of(fanfic), PageRequest.of(0, 10), 1));
         when(translationRepository.findByFanficIdIn(List.of(ID))).thenReturn(List.of(uk));
 
         mvc.perform(get("/api/fanfics"))

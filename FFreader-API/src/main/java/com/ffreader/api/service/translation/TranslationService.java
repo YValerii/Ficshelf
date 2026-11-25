@@ -6,7 +6,10 @@ import com.ffreader.api.domain.ChapterTranslation;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
 import com.ffreader.api.domain.FanficTranslation;
+import com.ffreader.api.domain.JobOutcome;
+import com.ffreader.api.domain.JobType;
 import com.ffreader.api.domain.TranslationStatus;
+import com.ffreader.api.service.JobHistory;
 import com.ffreader.api.exception.FanficBusyException;
 import com.ffreader.api.exception.FanficNotFoundException;
 import com.ffreader.api.exception.NothingToTranslateException;
@@ -20,7 +23,9 @@ import com.ffreader.api.repository.TranslationRepository;
 import com.ffreader.api.service.JobRegistry;
 import com.ffreader.api.repository.ReadingPositionRepository;
 import com.ffreader.api.service.SettingsService;
+import com.ffreader.api.service.JobCancelledException;
 import com.ffreader.api.service.audio.AudioService;
+import com.ffreader.api.service.audio.Narration;
 import com.ffreader.api.service.pdf.HtmlToTextConverter;
 import com.ffreader.api.service.pdf.PdfGeneratorService;
 import lombok.extern.slf4j.Slf4j;
@@ -77,6 +82,7 @@ public class TranslationService {
     private final AudioService audioService;
     private final SettingsService settingsService;
     private final ReadingPositionRepository readingPositionRepository;
+    private final JobHistory jobHistory;
     private volatile Availability availability;
 
     public TranslationService(TranslationRepository translationRepository,
@@ -91,7 +97,9 @@ public class TranslationService {
                               FfreaderProperties properties,
                               AudioService audioService,
                               SettingsService settingsService,
-                              ReadingPositionRepository readingPositionRepository) {
+                              ReadingPositionRepository readingPositionRepository,
+                              JobHistory jobHistory) {
+        this.jobHistory = jobHistory;
         this.audioService = audioService;
         this.settingsService = settingsService;
         this.readingPositionRepository = readingPositionRepository;
@@ -178,6 +186,27 @@ public class TranslationService {
         return translation;
     }
 
+    /**
+     * Stops a queued or running translation. A running one stops before its next request; what it
+     * translated until then is kept, and translating again continues from there.
+     */
+    public FanficTranslation cancel(UUID fanficId, String language) {
+        String lang = normalize(language);
+        FanficTranslation translation = translationRepository.findByFanficIdAndLanguage(fanficId, lang)
+                .orElseThrow(() -> new TranslationNotFoundException(fanficId, lang));
+        if (!WAITING.contains(translation.getStatus())) {
+            return translation;
+        }
+        if (jobRegistry.requestTranslationCancel(fanficId, lang)) {
+            log.info("Cancelling the '{}' translation of fanfic {}", lang, fanficId);
+            return translation;
+        }
+        // Queued behind the story's own job, so nothing is running yet.
+        translation.setNarrateWhenDone(false);
+        mark(translation, TranslationStatus.CANCELLED, null);
+        return translation;
+    }
+
     public void delete(UUID fanficId, String language) {
         String lang = normalize(language);
         FanficTranslation translation = translationRepository.findByFanficIdAndLanguage(fanficId, lang)
@@ -252,7 +281,9 @@ public class TranslationService {
         int loaded = fanfic.getLoadedChaptersCount() != null ? fanfic.getLoadedChaptersCount() : 0;
         for (FanficTranslation translation : translationRepository.findByFanficIdOrderByLanguageAsc(fanficId)) {
             boolean waiting = WAITING.contains(translation.getStatus());
-            boolean outdated = autoUpdate && translation.getTranslatedChaptersCount() < loaded;
+            // A cancelled translation stays stopped until someone asks for it again.
+            boolean outdated = autoUpdate && translation.getStatus() != TranslationStatus.CANCELLED
+                    && translation.getTranslatedChaptersCount() < loaded;
             if (!waiting && !outdated) {
                 continue;
             }
@@ -314,16 +345,34 @@ public class TranslationService {
             return;
         }
         String lang = translation.getLanguage();
+        UUID fanficId = fanfic.getId();
+        // Cancelled while it waited in the queue.
+        if (translation.getStatus() == TranslationStatus.CANCELLED) {
+            return;
+        }
+        if (jobRegistry.isTranslationCancelRequested(fanficId, lang)) {
+            translation.setNarrateWhenDone(false);
+            mark(translation, TranslationStatus.CANCELLED, null);
+            return;
+        }
         mark(translation, TranslationStatus.TRANSLATING, null);
+        UUID runId = jobHistory.start(JobType.TRANSLATE, fanfic, lang);
 
+        Runnable checkpoint = () -> {
+            if (jobRegistry.isTranslationCancelRequested(fanficId, lang)) {
+                throw new JobCancelledException();
+            }
+        };
+        ChapterTranslator.Options options = new ChapterTranslator.Options(sourceLanguage(fanfic, lang), checkpoint);
         List<Chapter> chapters = chapterRepository.findByFanficIdOrderByChapterNumberAsc(fanfic.getId());
         String errorMessage = null;
+        boolean cancelled = false;
         try {
             if (chapters.isEmpty()) {
                 throw new NothingToTranslateException(fanfic.getId());
             }
             if (translation.getTitle() == null) {
-                translateFrontMatter(fanfic, translation);
+                translateFrontMatter(fanfic, translation, options);
                 translationRepository.save(translation);
             }
 
@@ -332,8 +381,9 @@ public class TranslationService {
                 if (done.contains(chapter.getChapterNumber())) {
                     continue;
                 }
+                checkpoint.run();
                 String text = htmlToTextConverter.toPlainText(chapter.getRawHtml());
-                String translated = translator.translateText(text, lang);
+                String translated = translator.translateText(text, lang, options);
                 chapterTranslationRepository.save(new ChapterTranslation(translationId, chapter.getChapterNumber(), translated));
                 done.add(chapter.getChapterNumber());
                 // Lets the UI show how far the job has got.
@@ -341,16 +391,49 @@ public class TranslationService {
                 translationRepository.save(translation);
             }
             log.info("Translated fanfic {} into '{}' ({} chapters)", fanfic.getExternalId(), lang, chapters.size());
+        } catch (JobCancelledException e) {
+            log.info("Cancelled the '{}' translation of fanfic {}", lang, fanfic.getExternalId());
+            cancelled = true;
         } catch (Exception e) {
             log.error("Failed to translate fanfic {} into '{}'", fanfic.getId(), lang, e);
             errorMessage = e.getMessage();
         } finally {
-            finish(fanfic, translation, chapters, errorMessage);
+            try {
+                finish(fanfic, translation, chapters, errorMessage, cancelled);
+            } finally {
+                jobHistory.finish(runId, fanfic.getTitle(), resultOf(translation, chapters.size()));
+            }
         }
     }
 
+    private static JobHistory.Result resultOf(FanficTranslation translation, int chapters) {
+        JobOutcome outcome = switch (translation.getStatus()) {
+            case TRANSLATED -> JobOutcome.SUCCEEDED;
+            case TRANSLATED_PARTIALLY -> JobOutcome.PARTIAL;
+            case CANCELLED -> JobOutcome.CANCELLED;
+            default -> JobOutcome.FAILED;
+        };
+        return JobHistory.Result.of(outcome, translation.getTranslatedChaptersCount(), chapters,
+                translation.getErrorMessage());
+    }
+
+    /**
+     * The story's language, so the service doesn't have to guess it for every short line. Null,
+     * for detection, when the site's name for it is unknown or it is the target itself.
+     */
+    static String sourceLanguage(Fanfic fanfic, String target) {
+        if (fanfic.getLanguage() == null || fanfic.getLanguage().isBlank()) {
+            return null;
+        }
+        String code = Narration.languageCode(fanfic.getLanguage());
+        // languageCode falls back to English for names it doesn't know.
+        boolean known = !"en".equals(code) || fanfic.getLanguage().strip().equalsIgnoreCase("English");
+        return known && !code.equals(target) ? code : null;
+    }
+
     /** Renders whatever was translated, and sets the final status. */
-    private void finish(Fanfic fanfic, FanficTranslation translation, List<Chapter> chapters, String errorMessage) {
+    private void finish(Fanfic fanfic, FanficTranslation translation, List<Chapter> chapters, String errorMessage,
+                        boolean cancelled) {
         Set<Integer> loaded = new HashSet<>();
         chapters.forEach(c -> loaded.add(c.getChapterNumber()));
         // Chapters the story no longer has are left out.
@@ -360,9 +443,14 @@ public class TranslationService {
                         .toList());
         translation.setTranslatedChaptersCount(translated.size());
 
+        if (cancelled) {
+            translation.setNarrateWhenDone(false);
+        }
         if (translated.isEmpty()) {
             // Nothing to narrate yet: a retry that succeeds still narrates it.
-            mark(translation, TranslationStatus.FAILED, errorMessage);
+            mark(translation, cancelled ? TranslationStatus.CANCELLED : TranslationStatus.FAILED, errorMessage);
+            // An audiobook retried with it waits for its text; it shouldn't wait forever.
+            resumeAudio(translation);
             return;
         }
         boolean narrate = translation.isNarrateWhenDone();
@@ -381,19 +469,35 @@ public class TranslationService {
             errorMessage = errorMessage == null ? e.getMessage() : errorMessage + "; PDF Error: " + e.getMessage();
         }
         boolean complete = translated.size() == chapters.size();
+        if (cancelled && !complete) {
+            // What was translated stays readable; nothing more starts on its own.
+            mark(translation, TranslationStatus.CANCELLED, errorMessage);
+            return;
+        }
         mark(translation, complete && errorMessage == null && !pdfFailed
                 ? TranslationStatus.TRANSLATED
                 : TranslationStatus.TRANSLATED_PARTIALLY, errorMessage);
         // The audiobook of this translation can narrate what is new now.
+        resumeAudio(translation);
+        if (narrate) {
+            narrate(translation);
+        }
+    }
+
+    private void resumeAudio(FanficTranslation translation) {
         try {
             audioService.resumeForSource(translation.getFanficId(), translation.getLanguage());
         } catch (Exception e) {
             log.warn("Could not resume the '{}' audiobook of fanfic {}: {}",
                     translation.getLanguage(), translation.getFanficId(), e.getMessage());
         }
-        if (narrate) {
-            narrate(translation);
-        }
+    }
+
+    /** Whether the translation is queued or running, so text for its audiobook is still coming. */
+    public boolean isWaiting(UUID fanficId, String language) {
+        return translationRepository.findByFanficIdAndLanguage(fanficId, language)
+                .map(t -> WAITING.contains(t.getStatus()))
+                .orElse(false);
     }
 
     /** Starts the translation's audiobook in the language's recommended voice, unless it has one. */
@@ -412,7 +516,7 @@ public class TranslationService {
     }
 
     /** Title, description and the word "Chapter" go in one request. */
-    private void translateFrontMatter(Fanfic fanfic, FanficTranslation translation) {
+    private void translateFrontMatter(Fanfic fanfic, FanficTranslation translation, ChapterTranslator.Options options) {
         List<String> texts = new ArrayList<>();
         texts.add(orPlaceholder(fanfic.getTitle()));
         texts.add("Chapter");
@@ -420,7 +524,7 @@ public class TranslationService {
         if (hasDescription) {
             texts.add(fanfic.getDescription().strip());
         }
-        List<String> result = translator.translateParagraphs(texts, translation.getLanguage());
+        List<String> result = translator.translateParagraphs(texts, translation.getLanguage(), options);
         translation.setTitle(fanfic.getTitle() == null || fanfic.getTitle().isBlank() ? null : result.get(0));
         String label = result.get(1).strip();
         translation.setChapterLabel(label.isEmpty() || label.length() > MAX_CHAPTER_LABEL_LENGTH ? null : label);

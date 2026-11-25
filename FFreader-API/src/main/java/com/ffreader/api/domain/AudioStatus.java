@@ -8,5 +8,7 @@ public enum AudioStatus {
     READY,
     /** Some chapters have audio; others failed. */
     READY_PARTIALLY,
-    FAILED
+    FAILED,
+    /** Stopped on request. Chapters narrated until then stay playable; narrating again continues from there. */
+    CANCELLED
 }

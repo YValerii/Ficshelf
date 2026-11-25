@@ -34,11 +34,7 @@ public class FanficScraperService {
         ScrapedFanficInfo info = parser.parseInfo(doc);
         int chapterCount = parser.parseChapterCountFromSelect(doc, info.chaptersCount());
         if (chapterCount != info.chaptersCount()) {
-            info = new ScrapedFanficInfo(
-                    info.externalId(), info.title(), info.description(), info.rating(),
-                    info.language(), info.genre(), info.characters(), chapterCount,
-                    info.words(), info.reviews(), info.favs(), info.follows(), info.publishedAt()
-            );
+            info = info.withChaptersCount(chapterCount);
         }
         return info;
     }

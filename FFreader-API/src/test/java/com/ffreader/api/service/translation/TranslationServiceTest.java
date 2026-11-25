@@ -14,6 +14,7 @@ import com.ffreader.api.repository.ChapterRepository;
 import com.ffreader.api.repository.ChapterTranslationRepository;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.repository.TranslationRepository;
+import com.ffreader.api.service.JobHistory;
 import com.ffreader.api.service.JobRegistry;
 import com.ffreader.api.service.pdf.HtmlToTextConverter;
 import com.ffreader.api.repository.ReadingPositionRepository;
@@ -42,6 +43,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -94,9 +96,9 @@ class TranslationServiceTest {
                 .thenAnswer(call -> stored.stream().map(ChapterTranslation::getChapterNumber).toList());
         when(chapterTranslationRepository.findByTranslationIdOrderByChapterNumberAsc(any()))
                 .thenAnswer(call -> List.copyOf(stored));
-        when(translator.translateParagraphs(any(), anyString()))
+        when(translator.translateParagraphs(any(), anyString(), any()))
                 .thenAnswer(call -> call.<List<String>>getArgument(0).stream().map(s -> "uk:" + s).toList());
-        when(translator.translateText(any(), anyString())).thenAnswer(call -> "uk:" + call.getArgument(0));
+        when(translator.translateText(any(), anyString(), any())).thenAnswer(call -> "uk:" + call.getArgument(0));
         when(pdfGeneratorService.generateTranslation(any(), any(), any())).thenReturn("uk.pdf");
 
         Executor executor = submitted::add;
@@ -105,7 +107,7 @@ class TranslationServiceTest {
         service = new TranslationService(translationRepository, chapterTranslationRepository, fanficRepository,
                 chapterRepository, jobRegistry, translator, new HtmlToTextConverter(), pdfGeneratorService,
                 executor, new FfreaderProperties(null, null, null, null, settings), audioService,
-                settingsService, readingPositionRepository);
+                settingsService, readingPositionRepository, mock(JobHistory.class));
     }
 
     @Test
@@ -150,7 +152,7 @@ class TranslationServiceTest {
     @Test
     void keepsTheWishToNarrateUntilSomethingIsTranslated() {
         when(settingsService.get()).thenReturn(new SettingsService.Defaults(List.of(), true));
-        when(translator.translateParagraphs(any(), any())).thenThrow(new TranslationException("unreachable", true));
+        when(translator.translateParagraphs(any(), any(), any())).thenThrow(new TranslationException("unreachable", true));
 
         FanficTranslation translation = service.request(FANFIC_ID, "uk");
         runSubmitted();
@@ -188,16 +190,16 @@ class TranslationServiceTest {
         service.request(FANFIC_ID, "uk");
         runSubmitted();
 
-        verify(translator).translateText("chapter 2", "uk");
-        verify(translator, never()).translateText(eq("chapter 1"), any());
-        verify(translator, never()).translateParagraphs(any(), any());
+        verify(translator).translateText(eq("chapter 2"), eq("uk"), any());
+        verify(translator, never()).translateText(eq("chapter 1"), any(), any());
+        verify(translator, never()).translateParagraphs(any(), any(), any());
         assertThat(existing.getStatus()).isEqualTo(TranslationStatus.TRANSLATED);
         assertThat(existing.getTranslatedChaptersCount()).isEqualTo(2);
     }
 
     @Test
     void keepsWhatWasTranslatedWhenAChapterFails() {
-        when(translator.translateText(eq("chapter 2"), any())).thenThrow(new TranslationException("down", true));
+        when(translator.translateText(eq("chapter 2"), any(), any())).thenThrow(new TranslationException("down", true));
 
         FanficTranslation translation = service.request(FANFIC_ID, "uk");
         runSubmitted();
@@ -210,7 +212,7 @@ class TranslationServiceTest {
 
     @Test
     void failsWhenNothingCouldBeTranslated() {
-        when(translator.translateParagraphs(any(), any())).thenThrow(new TranslationException("unreachable", true));
+        when(translator.translateParagraphs(any(), any(), any())).thenThrow(new TranslationException("unreachable", true));
 
         FanficTranslation translation = service.request(FANFIC_ID, "uk");
         runSubmitted();
@@ -338,6 +340,66 @@ class TranslationServiceTest {
         List<Runnable> jobs = List.copyOf(submitted);
         submitted.clear();
         jobs.forEach(Runnable::run);
+    }
+
+    @Test
+    void cancellingARunningTranslationKeepsWhatIsDoneAndDoesNotNarrate() {
+        when(settingsService.get()).thenReturn(new SettingsService.Defaults(List.of(), true));
+        FanficTranslation translation = service.request(FANFIC_ID, "uk");
+        when(translationRepository.findByFanficIdAndLanguage(FANFIC_ID, "uk")).thenReturn(Optional.of(translation));
+        // The first chapter finishes; the user cancels while the second is under way.
+        when(translator.translateText(eq("chapter 2"), any(), any())).thenAnswer(call -> {
+            service.cancel(FANFIC_ID, "uk");
+            call.<ChapterTranslator.Options>getArgument(2).checkpoint().run();
+            return "never";
+        });
+
+        runSubmitted();
+
+        assertThat(translation.getStatus()).isEqualTo(TranslationStatus.CANCELLED);
+        assertThat(stored).extracting(ChapterTranslation::getContent).containsExactly("uk:chapter 1");
+        assertThat(translation.getPdfPath()).isEqualTo("uk.pdf");
+        assertThat(jobRegistry.isTranslating(FANFIC_ID, "uk")).isFalse();
+        assertThat(jobRegistry.isTranslationCancelRequested(FANFIC_ID, "uk")).isFalse();
+        verify(audioService, never()).request(any(), any(), any(), any());
+    }
+
+    @Test
+    void cancellingAQueuedTranslationStopsItBeforeItStarts() {
+        FanficTranslation translation = service.request(FANFIC_ID, "uk");
+        when(translationRepository.findByFanficIdAndLanguage(FANFIC_ID, "uk")).thenReturn(Optional.of(translation));
+
+        service.cancel(FANFIC_ID, "uk");
+        runSubmitted();
+
+        assertThat(translation.getStatus()).isEqualTo(TranslationStatus.CANCELLED);
+        assertThat(stored).isEmpty();
+        verify(translator, never()).translateText(any(), any(), any());
+    }
+
+    @Test
+    void aCancelledTranslationIsNotRestartedWhenTheStoryGainsChapters() {
+        FanficTranslation translation = new FanficTranslation(FANFIC_ID, "uk");
+        translation.setId(TRANSLATION_ID);
+        translation.setStatus(TranslationStatus.CANCELLED);
+        translation.setTranslatedChaptersCount(1);
+        when(translationRepository.findByFanficIdOrderByLanguageAsc(FANFIC_ID)).thenReturn(List.of(translation));
+
+        service.resumeForStory(FANFIC_ID);
+
+        assertThat(submitted).isEmpty();
+        assertThat(translation.getStatus()).isEqualTo(TranslationStatus.CANCELLED);
+    }
+
+    @Test
+    void sendsTheStorysLanguageAsTheSource() {
+        fanfic.setLanguage("Spanish");
+        assertThat(TranslationService.sourceLanguage(fanfic, "uk")).isEqualTo("es");
+        fanfic.setLanguage("English");
+        assertThat(TranslationService.sourceLanguage(fanfic, "uk")).isEqualTo("en");
+        assertThat(TranslationService.sourceLanguage(fanfic, "en")).isNull();
+        fanfic.setLanguage("Klingon");
+        assertThat(TranslationService.sourceLanguage(fanfic, "uk")).isNull();
     }
 
     private Chapter chapter(int number) {

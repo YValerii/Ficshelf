@@ -18,4 +18,6 @@ public interface TranslationRepository extends JpaRepository<FanficTranslation, 
     Optional<FanficTranslation> findByFanficIdAndLanguage(UUID fanficId, String language);
 
     List<FanficTranslation> findByStatusIn(Collection<TranslationStatus> statuses);
+
+    long countByStatus(TranslationStatus status);
 }

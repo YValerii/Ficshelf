@@ -1,14 +1,19 @@
 package com.ffreader.api.controller;
 
+import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.dto.CreateFanficRequest;
+import com.ffreader.api.dto.FanficFacetsResponse;
 import com.ffreader.api.dto.FanficResponse;
 import com.ffreader.api.dto.FanficResponseMapper;
 import com.ffreader.api.dto.PageResponse;
+import com.ffreader.api.service.FanficFilter;
 import com.ffreader.api.service.FanficService;
+import com.ffreader.api.service.InfoRefreshService;
 import com.ffreader.api.service.UpdateCheckService;
 import jakarta.validation.Valid;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -23,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -34,10 +40,13 @@ public class FanficController {
     private final FanficService fanficService;
     private final UpdateCheckService updateCheckService;
     private final FanficResponseMapper mapper;
+    private final InfoRefreshService infoRefreshService;
 
     public FanficController(FanficService fanficService,
                             UpdateCheckService updateCheckService,
-                            FanficResponseMapper mapper) {
+                            FanficResponseMapper mapper,
+                            InfoRefreshService infoRefreshService) {
+        this.infoRefreshService = infoRefreshService;
         this.fanficService = fanficService;
         this.updateCheckService = updateCheckService;
         this.mapper = mapper;
@@ -49,11 +58,33 @@ public class FanficController {
         return ResponseEntity.accepted().body(mapper.toResponse(fanficService.create(request)));
     }
 
-    /** Endpoint #8: paginated list of all loaded fanfics. */
+    /** What the list can be sorted by; anything else would fail deep inside the query. */
+    private static final Set<String> SORTABLE = Set.of(
+            "createdAt", "title", "words", "favs", "follows", "reviews", "publishedAt", "siteUpdatedAt", "chaptersCount");
+
+    /**
+     * Paginated list of the library, newest first, narrowed down by the optional filters: search
+     * text, category, fandom, genre, rating, language, characters, pairing, size and completion.
+     */
     @GetMapping
     public PageResponse<FanficResponse> list(
+            FanficFilter filter,
             @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return PageResponse.from(mapper.toResponses(fanficService.list(pageable)));
+        Sort sort = Sort.by(pageable.getSort().stream().filter(o -> SORTABLE.contains(o.getProperty()))
+                .map(o -> o.getProperty().equals("title") ? o.ignoreCase() : o).toList());
+        if (sort.isUnsorted()) {
+            sort = Sort.by(Sort.Direction.DESC, "createdAt");
+        } else if (sort.getOrderFor("createdAt") == null) {
+            sort = sort.and(Sort.by(Sort.Direction.DESC, "createdAt")); // A stable order between pages.
+        }
+        Pageable safe = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort);
+        return PageResponse.from(mapper.toResponses(fanficService.list(filter, safe)));
+    }
+
+    /** The values the library's stories have for each filter, with counts. */
+    @GetMapping("/facets")
+    public FanficFacetsResponse facets() {
+        return fanficService.facets();
     }
 
     /** Convenience endpoint to poll a single fanfic's parsing status. */
@@ -72,6 +103,14 @@ public class FanficController {
     @PostMapping("/{id}/reload")
     public ResponseEntity<FanficResponse> reload(@PathVariable UUID id) {
         return ResponseEntity.accepted().body(mapper.toResponse(fanficService.reload(id)));
+    }
+
+    /** Reloads only the story's name, description, tags and counts; the chapters stay as they are. */
+    @PostMapping("/{id}/refresh-info")
+    public ResponseEntity<FanficResponse> refreshInfo(@PathVariable UUID id) {
+        Fanfic fanfic = infoRefreshService.requestRefresh(id);
+        FanficResponse response = mapper.toResponse(fanfic);
+        return ResponseEntity.accepted().body(response);
     }
 
     /** Asks the site whether the story has new chapters. The answer shows up on the story when the check ends. */

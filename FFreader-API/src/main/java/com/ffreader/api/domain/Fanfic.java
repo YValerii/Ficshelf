@@ -38,6 +38,22 @@ public class Fanfic {
     private String genre;
     private String characters;
 
+    /** The site's section, e.g. "Books" or "Crossover". */
+    private String category;
+
+    /** e.g. "Harry Potter", or "Naruto + Harry Potter" for a crossover. */
+    private String fandom;
+
+    /** Derived from characters on every save; see {@link Pairings}. */
+    private String pairings;
+
+    /** The author marked the story complete. */
+    @Column(nullable = false)
+    private boolean completed;
+
+    /** When the site says a chapter was last published. */
+    private Instant siteUpdatedAt;
+
     private Integer chaptersCount;
     private Integer loadedChaptersCount;
     private Integer words;
@@ -82,8 +98,14 @@ public class Fanfic {
     @OneToMany(mappedBy = "fanfic", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Chapter> chapters = new ArrayList<>();
 
+    @PrePersist
+    public void onCreate() {
+        this.pairings = Pairings.encode(characters);
+    }
+
     @PreUpdate
     public void onUpdate() {
         this.updatedAt = Instant.now();
+        this.pairings = Pairings.encode(characters);
     }
 }

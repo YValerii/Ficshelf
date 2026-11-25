@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
   AbstractControl,
@@ -9,11 +9,10 @@ import {
   ValidationErrors
 } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
-import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
-import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import { finalize } from 'rxjs';
 
 import { httpErrorKey } from '../../i18n/http-error';
@@ -35,10 +34,9 @@ function storyUrl(control: AbstractControl<string>): ValidationErrors | null {
   imports: [
     ReactiveFormsModule,
     MatButtonModule,
-    MatFormFieldModule,
     MatIconModule,
-    MatInputModule,
-    MatProgressSpinnerModule
+    MatProgressSpinnerModule,
+    MatTooltipModule
   ],
   templateUrl: './add-fanfic-form.component.html',
   styleUrl: './add-fanfic-form.component.scss'
@@ -55,11 +53,33 @@ export class AddFanficFormComponent {
   readonly submitting = signal(false);
   readonly serverError = signal<MessageKey | null>(null);
   readonly urlValue = toSignal(this.url.valueChanges, { initialValue: '' });
+  private readonly touchedInvalid = signal(false);
+
+  /** Why the link can't be added, shown as a tooltip and read out; there is no room for it below the field. */
+  readonly errorText = computed(() => {
+    const server = this.serverError();
+    if (server) {
+      return this.i18n.t(server);
+    }
+    this.urlValue();
+    return this.touchedInvalid() && this.url.hasError('storyUrl') ? this.i18n.t('form.invalid') : null;
+  });
+
+  constructor() {
+    this.url.valueChanges.subscribe(() => {
+      this.serverError.set(null);
+      this.touchedInvalid.set(false);
+    });
+  }
 
   submit(): void {
     const url = this.url.value.trim();
     if (!url || this.url.hasError('storyUrl') || this.submitting()) {
       this.url.markAsTouched();
+      if (url && this.url.hasError('storyUrl')) {
+        this.touchedInvalid.set(true);
+        this.snackBar.open(this.i18n.t('form.invalid'), this.i18n.t('notify.dismiss'), { duration: 5000 });
+      }
       return;
     }
     this.submitting.set(true);
@@ -69,12 +89,15 @@ export class AddFanficFormComponent {
       .pipe(finalize(() => this.submitting.set(false)))
       .subscribe({
         next: () => {
+          this.touchedInvalid.set(false);
           this.formDirective().resetForm({ url: '' });
           this.snackBar.open(this.i18n.t('form.added'), this.i18n.t('notify.dismiss'), { duration: 3000 });
         },
         error: (err) => {
-          this.serverError.set(httpErrorKey(err, { 400: 'error.invalidLink' }));
+          const key = httpErrorKey(err, { 400: 'error.invalidLink' });
+          this.serverError.set(key);
           this.url.setErrors({ server: true });
+          this.snackBar.open(this.i18n.t(key), this.i18n.t('notify.dismiss'), { duration: 5000 });
         }
       });
   }

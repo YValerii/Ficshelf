@@ -18,6 +18,15 @@ public interface TranslationProvider {
     List<String> translate(List<String> texts, String targetLanguage);
 
     /**
+     * Translates each text separately, from the given source language when known, using the
+     * surrounding paragraphs as context where the service supports it. Services that can't use
+     * either fall back to {@link #translate(List, String)}.
+     */
+    default List<String> translate(TranslationRequest request) {
+        return translate(request.texts(), request.targetLanguage());
+    }
+
+    /**
      * The target languages the service can translate into right now, as ISO 639-1 codes, or empty
      * when unknown (the service can't be asked, or doesn't say). Never throws.
      */

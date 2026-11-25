@@ -8,6 +8,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,12 +46,33 @@ public class DeepLProvider implements TranslationProvider {
 
     @Override
     public List<String> translate(List<String> texts, String targetLanguage) {
+        return translate(TranslationRequest.of(texts, targetLanguage));
+    }
+
+    /**
+     * Sends the paragraphs before the batch as context, which DeepL uses, free of charge, to pick
+     * pronouns, grammatical gender and tone, and keeps each paragraph's sentences together.
+     */
+    @Override
+    public List<String> translate(TranslationRequest request) {
+        List<String> texts = request.texts();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("text", texts);
+        body.put("target_lang", targetCode(request.targetLanguage()));
+        if (request.sourceLanguage() != null) {
+            body.put("source_lang", request.sourceLanguage().toUpperCase(Locale.ROOT));
+        }
+        if (!request.context().isEmpty()) {
+            body.put("context", String.join("\n\n", request.context()));
+        }
+        body.put("split_sentences", "nonewlines");
+        body.put("preserve_formatting", true);
         Response response;
         try {
             response = client.post()
                     .uri("/v2/translate")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("text", texts, "target_lang", targetCode(targetLanguage)))
+                    .body(body)
                     .retrieve()
                     .body(Response.class);
         } catch (RestClientResponseException e) {

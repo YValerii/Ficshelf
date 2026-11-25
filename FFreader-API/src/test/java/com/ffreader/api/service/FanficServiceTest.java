@@ -55,6 +55,7 @@ class FanficServiceTest {
     @Mock FanficParsingService parsingService;
     @Mock TranslationService translationService;
     @Mock AudioService audioService;
+    @Mock JobHistory jobHistory;
 
     @InjectMocks FanficService service;
 
@@ -257,7 +258,7 @@ class FanficServiceTest {
 
         assertThatThrownBy(() -> service.delete(ID)).isInstanceOf(FanficNotFoundException.class);
 
-        verify(fanficRepository, never()).delete(any());
+        verify(fanficRepository, never()).delete(any(Fanfic.class));
         verifyNoInteractions(extractionFileService);
     }
 
@@ -268,7 +269,7 @@ class FanficServiceTest {
 
         assertThatThrownBy(() -> service.delete(ID)).isInstanceOf(FanficBusyException.class);
 
-        verify(fanficRepository, never()).delete(any());
+        verify(fanficRepository, never()).delete(any(Fanfic.class));
         verifyNoInteractions(extractionFileService);
         // The reservation belongs to the running job.
         verify(parsingService, never()).release(ID);
@@ -431,5 +432,12 @@ class FanficServiceTest {
         Chapter chapter = new Chapter();
         chapter.setExtractionFileName(fileName);
         return chapter;
+    }
+
+    @Test
+    void splitsCombinedGenresButKeepsHurtComfortWhole() {
+        assertThat(FanficService.splitGenres("Romance/Hurt/Comfort")).containsExactly("Romance", "Hurt/Comfort");
+        assertThat(FanficService.splitGenres("Hurt/Comfort/Drama")).containsExactly("Hurt/Comfort", "Drama");
+        assertThat(FanficService.splitGenres(null)).isEmpty();
     }
 }

@@ -1,0 +1,183 @@
+<section class="history" aria-labelledby="history-heading" [attr.aria-busy]="loading()">
+  <div class="history__header">
+    <div>
+      <h1 id="history-heading">{{ i18n.t('history.title') }}</h1>
+      <p class="history__subtitle">{{ i18n.t('history.subtitle') }}</p>
+    </div>
+    <div class="history__actions">
+      @if (store.retryableCount() > 0) {
+        <button matButton="tonal" type="button" (click)="openRetryFailed()">
+          <mat-icon aria-hidden="true">replay</mat-icon>
+          {{ i18n.t('list.retryFailed', { count: store.retryableCount() }) }}
+        </button>
+      }
+      <button matIconButton type="button" [matTooltip]="i18n.t('history.refresh')"
+              [attr.aria-label]="i18n.t('history.refresh')" (click)="refresh()">
+        <mat-icon aria-hidden="true">refresh</mat-icon>
+      </button>
+      <button matIconButton type="button" [matMenuTriggerFor]="moreMenu"
+              [matTooltip]="i18n.t('card.more')" [attr.aria-label]="i18n.t('card.more')">
+        <mat-icon aria-hidden="true">more_vert</mat-icon>
+      </button>
+      <mat-menu #moreMenu="matMenu" xPosition="before">
+        <button mat-menu-item type="button" [disabled]="totalElements() === 0 && !filtering()" (click)="clearHistory()">
+          <mat-icon aria-hidden="true">delete_sweep</mat-icon>
+          <span>{{ i18n.t('history.clear') }}</span>
+        </button>
+      </mat-menu>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <mat-chip-listbox class="views" [attr.aria-label]="i18n.t('history.show')" [hideSingleSelectionIndicator]="true">
+      @for (v of views; track v) {
+        <mat-chip-option [selected]="view() === v" [selectable]="view() !== v" (selectionChange)="$event.selected && setView(v)">
+          {{ viewLabel(v) }}
+        </mat-chip-option>
+      }
+    </mat-chip-listbox>
+
+    <div class="toolbar__right">
+      <button type="button" class="pill" [class.pill--on]="typeFilter().length > 0" [matMenuTriggerFor]="typeMenu">
+        <mat-icon aria-hidden="true">category</mat-icon>
+        {{ i18n.t('history.type') }}
+        @if (typeFilter().length > 0) {
+          <span class="pill__count">{{ typeFilter().length }}</span>
+        }
+        <mat-icon class="pill__arrow" aria-hidden="true">arrow_drop_down</mat-icon>
+      </button>
+
+      <label class="search">
+        <mat-icon class="search__icon" aria-hidden="true">search</mat-icon>
+        <span class="visually-hidden">{{ i18n.t('history.search') }}</span>
+        <input class="search__input" type="search" autocomplete="off"
+               [formControl]="search" [placeholder]="i18n.t('history.search')">
+      </label>
+    </div>
+  </div>
+
+  <mat-menu #typeMenu="matMenu">
+    @for (type of types; track type) {
+      <button mat-menu-item type="button" role="menuitemcheckbox"
+              [attr.aria-checked]="typeFilter().includes(type)"
+              (click)="$event.stopPropagation(); toggleType(type)">
+        <mat-icon aria-hidden="true">{{ typeFilter().includes(type) ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+        <span>{{ typeLabel(type) }}</span>
+      </button>
+    }
+  </mat-menu>
+
+  <div class="progress">
+    @if (loading() && runs().length > 0) {
+      <mat-progress-bar mode="indeterminate" [attr.aria-label]="i18n.t('list.loading')" />
+    }
+  </div>
+
+  @if (failed()) {
+    <div class="message" role="alert">
+      <span class="message__icon message__icon--error"><mat-icon aria-hidden="true">cloud_off</mat-icon></span>
+      <h2>{{ i18n.t('history.loadFailed') }}</h2>
+      <button matButton="tonal" type="button" (click)="refresh()">
+        <mat-icon aria-hidden="true">refresh</mat-icon>
+        {{ i18n.t('list.retry') }}
+      </button>
+    </div>
+  } @else if (rows().length > 0) {
+    <ol class="runs">
+      @for (row of rows(); track row.run.id) {
+        @let run = row.run;
+        @if (row.day) {
+          <li class="day" aria-hidden="true">{{ row.day }}</li>
+        }
+        <li class="run" [class]="'run--' + run.outcome.toLowerCase()">
+          <span class="run__status" [matTooltip]="outcomeLabel(run.outcome)">
+            <mat-icon [class.spin]="run.outcome === 'RUNNING'" [attr.aria-label]="outcomeLabel(run.outcome)">
+              {{ outcomeIcon(run.outcome) }}
+            </mat-icon>
+          </span>
+
+          <div class="run__body">
+            <div class="run__title">
+              <mat-icon class="run__type-icon" aria-hidden="true">{{ typeIcon(run.type) }}</mat-icon>
+              <span>{{ title(run) }}</span>
+              @if (run.outcome !== 'SUCCEEDED' && run.outcome !== 'RUNNING') {
+                <span class="run__badge">{{ outcomeLabel(run.outcome) }}</span>
+              }
+            </div>
+
+            <div class="run__story">
+              @if (run.fanficTitle) {
+                @if (run.storyExists) {
+                  <button type="button" class="story-link" [matTooltip]="i18n.t('history.showStory')"
+                          (click)="showStory(run)">{{ run.fanficTitle }}</button>
+                } @else {
+                  <span class="run__deleted" [matTooltip]="i18n.t('history.deletedStory')">{{ run.fanficTitle }}</span>
+                }
+              } @else if (!run.fanficId) {
+                <span class="run__library">{{ i18n.t('history.wholeLibrary') }}</span>
+              }
+            </div>
+
+            @if (run.message) {
+              @let open = expanded().has(run.id);
+              <button type="button" class="run__message" [class.run__message--open]="open"
+                      [attr.aria-expanded]="open" (click)="toggleMessage(run.id)">
+                <span class="run__message-text">{{ run.message }}</span>
+              </button>
+            }
+          </div>
+
+          <div class="run__meta">
+            @let p = progress(run);
+            @if (p) {
+              <span class="run__progress">{{ p }}</span>
+            }
+            <span class="run__time">
+              <time [attr.datetime]="run.startedAt"
+                    [matTooltip]="(run.startedAt | date: 'medium' : undefined : i18n.locale()) ?? ''">
+                {{ run.startedAt | date: 'shortTime' : undefined : i18n.locale() }}
+              </time>
+              @if (duration(run); as d) {
+                <span aria-hidden="true">·</span>
+                <span [matTooltip]="i18n.t('history.duration')">{{ d }}</span>
+              }
+            </span>
+          </div>
+
+          <div class="run__actions">
+            @if (canRetry(run)) {
+              <button matIconButton type="button" [matTooltip]="i18n.t('history.retry')"
+                      [attr.aria-label]="i18n.t('history.retry') + ': ' + title(run)" (click)="retry(run)">
+                <mat-icon aria-hidden="true">replay</mat-icon>
+              </button>
+            }
+          </div>
+        </li>
+      }
+    </ol>
+
+    <mat-paginator [length]="totalElements()" [pageIndex]="pageIndex()" [pageSize]="pageSize()"
+                   [pageSizeOptions]="pageSizeOptions" (page)="onPage($event)" />
+  } @else if (loading()) {
+    <div class="skeletons" aria-hidden="true">
+      @for (i of [1, 2, 3, 4]; track i) {
+        <div class="skeleton"></div>
+      }
+    </div>
+  } @else if (filtering()) {
+    <div class="message" role="status">
+      <span class="message__icon"><mat-icon aria-hidden="true">search_off</mat-icon></span>
+      <h2>{{ i18n.t('history.noMatch') }}</h2>
+      <button matButton="tonal" type="button" (click)="clearFilters()">
+        <mat-icon aria-hidden="true">filter_alt_off</mat-icon>
+        {{ i18n.t('filters.clearAll') }}
+      </button>
+    </div>
+  } @else {
+    <div class="message">
+      <span class="message__icon"><mat-icon aria-hidden="true">history</mat-icon></span>
+      <h2>{{ i18n.t('history.emptyTitle') }}</h2>
+      <p>{{ i18n.t('history.emptyText') }}</p>
+    </div>
+  }
+</section>

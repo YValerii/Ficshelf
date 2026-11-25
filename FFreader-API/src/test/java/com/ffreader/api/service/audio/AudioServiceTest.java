@@ -21,6 +21,7 @@ import com.ffreader.api.repository.ChapterRepository;
 import com.ffreader.api.repository.ChapterTranslationRepository;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.repository.TranslationRepository;
+import com.ffreader.api.service.JobHistory;
 import com.ffreader.api.service.JobRegistry;
 import com.ffreader.api.service.pdf.HtmlToTextConverter;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,6 +50,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -128,8 +130,58 @@ class AudioServiceTest {
         service = new AudioService(audiobookRepository, audioChapterRepository, fanficRepository, chapterRepository,
                 translationRepository, chapterTranslationRepository, jobRegistry, speechClient,
                 new HtmlToTextConverter(), submitted::add,
-                new FfreaderProperties(null, null, null, null, null, settings));
+                new FfreaderProperties(null, null, null, null, null, settings), mock(JobHistory.class));
         service.setSleeper(sleeps::add);
+    }
+
+    @Test
+    void cancellingKeepsTheNarratedChaptersPlayableAndStopsBeforeTheNextRequest() throws Exception {
+        fanfic.setChaptersCount(3);
+        fanfic.setLoadedChaptersCount(3);
+        when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(FANFIC_ID)).thenReturn(List.of(
+                chapter(1, "<p>First one.</p>"), chapter(2, "<p>Middle.</p>"), chapter(3, "<p>Last.</p>")));
+        Audiobook audiobook = service.request(FANFIC_ID, "original", null, null);
+        when(speechClient.synthesize(anyString(), anyString(), any())).thenAnswer(call -> {
+            String text = call.getArgument(0);
+            spoken.add(text);
+            if (text.contains("Chapter 2")) {
+                service.cancel(FANFIC_ID, "original");
+            }
+            return new SpeechClient.Speech(("[" + text + "]").getBytes(StandardCharsets.UTF_8), 1.5);
+        });
+
+        runSubmitted();
+
+        assertThat(audiobook.getStatus()).isEqualTo(AudioStatus.CANCELLED);
+        assertThat(stored).extracting(AudioChapter::getChapterNumber).containsExactly(1, 2);
+        assertThat(audiobook.getGeneratedChaptersCount()).isEqualTo(2);
+        assertThat(spoken).noneMatch(text -> text.contains("Last."));
+        assertThat(jobRegistry.isGeneratingAudio(FANFIC_ID, "original")).isFalse();
+        assertThat(jobRegistry.isAudioCancelRequested(FANFIC_ID, "original")).isFalse();
+    }
+
+    @Test
+    void cancellingAQueuedAudiobookStopsItBeforeItStarts() {
+        Audiobook audiobook = service.request(FANFIC_ID, "original", null, null);
+
+        service.cancel(FANFIC_ID, "original");
+        runSubmitted();
+
+        assertThat(audiobook.getStatus()).isEqualTo(AudioStatus.CANCELLED);
+        assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void aCancelledAudiobookIsNotResumedOnItsOwn() {
+        Audiobook audiobook = service.request(FANFIC_ID, "original", null, null);
+        service.cancel(FANFIC_ID, "original");
+        runSubmitted();
+        submitted.clear();
+
+        service.resumeForStory(FANFIC_ID);
+
+        assertThat(submitted).isEmpty();
+        assertThat(audiobook.getStatus()).isEqualTo(AudioStatus.CANCELLED);
     }
 
     @Test

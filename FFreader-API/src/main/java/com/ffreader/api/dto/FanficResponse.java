@@ -4,6 +4,7 @@ import com.ffreader.api.domain.Audiobook;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
 import com.ffreader.api.domain.FanficTranslation;
+import com.ffreader.api.domain.Pairings;
 import com.ffreader.api.domain.ReadingPosition;
 
 import java.time.Instant;
@@ -11,6 +12,11 @@ import java.util.List;
 import java.util.UUID;
 
 /**
+ * @param category             the site's section, e.g. "Books"
+ * @param fandom               e.g. "Harry Potter"
+ * @param pairings             e.g. ["Harry P./Daphne G."]
+ * @param completed            the author marked the story complete
+ * @param siteUpdatedAt        when the site says a chapter was last published
  * @param remoteChaptersCount  chapters the site reported at the last check
  * @param newChaptersCount     chapters published since the story was loaded
  * @param missingChaptersCount chapters not loaded yet, whether new or failed before
@@ -26,6 +32,11 @@ public record FanficResponse(
         String language,
         String genre,
         String characters,
+        String category,
+        String fandom,
+        List<String> pairings,
+        boolean completed,
+        Instant siteUpdatedAt,
         Integer chaptersCount,
         Integer loadedChaptersCount,
         Integer words,
@@ -76,6 +87,11 @@ public record FanficResponse(
                 f.getLanguage(),
                 f.getGenre(),
                 f.getCharacters(),
+                f.getCategory(),
+                f.getFandom(),
+                Pairings.parse(f.getCharacters()),
+                f.isCompleted(),
+                f.getSiteUpdatedAt(),
                 f.getChaptersCount(),
                 f.getLoadedChaptersCount(),
                 f.getWords(),

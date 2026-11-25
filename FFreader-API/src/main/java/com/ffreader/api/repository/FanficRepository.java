@@ -2,6 +2,7 @@ package com.ffreader.api.repository;
 
 import com.ffreader.api.domain.Fanfic;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Query;
@@ -14,13 +15,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface FanficRepository extends JpaRepository<Fanfic, UUID> {
+public interface FanficRepository extends JpaRepository<Fanfic, UUID>, JpaSpecificationExecutor<Fanfic> {
 
     Optional<Fanfic> findByExternalId(String externalId);
 
     boolean existsByExternalId(String externalId);
 
     List<Fanfic> findByStatusIn(Collection<FanficStatus> statuses);
+
+    long countByStatus(FanficStatus status);
 
     /**
      * Clears the "apply the library's defaults" flag, and says whether this call was the one that

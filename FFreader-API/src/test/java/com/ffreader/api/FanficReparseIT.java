@@ -34,6 +34,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import com.ffreader.api.domain.JobOutcome;
+import com.ffreader.api.domain.JobRun;
+import com.ffreader.api.domain.JobType;
+import com.ffreader.api.exception.FanficScrapeException;
+import com.ffreader.api.service.JobHistory;
+import com.ffreader.api.service.RetryService;
+import org.mockito.Answers;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.nio.file.Files;
@@ -46,7 +55,9 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.reset;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
@@ -77,7 +88,8 @@ class FanficReparseIT {
 
     @MockitoBean WebDriverFactory webDriverFactory;
     @MockitoBean FanficScraperService scraperService;
-    @MockitoBean TranslationProvider translationProvider;
+    // Real default methods: translate(TranslationRequest) reaches the two-argument stubs below.
+    @MockitoBean(answers = Answers.CALLS_REAL_METHODS) TranslationProvider translationProvider;
     @MockitoBean SpeechClient speechClient;
 
     @Autowired FanficService fanficService;
@@ -89,6 +101,8 @@ class FanficReparseIT {
     @Autowired SettingsService settingsService;
     @Autowired ReaderService readerService;
     @Autowired ReadingPositionRepository readingPositionRepository;
+    @Autowired JobHistory jobHistory;
+    @Autowired RetryService retryService;
 
     private String url;
     private UUID createdId;
@@ -133,6 +147,46 @@ class FanficReparseIT {
         assertThat(fanfic.getErrorMessage()).isNull();
         assertThat(Path.of(fanfic.getPdfPath())).exists();
         assertThat(extractionFiles()).hasSize(2);
+    }
+
+    @Test
+    void theHistoryRecordsEachJobAndHowItEnded() {
+        submitAndAwaitParsed();
+
+        List<JobRun> runs = historyOf(createdId);
+        assertThat(runs).hasSize(1);
+        JobRun load = runs.getFirst();
+        assertThat(load.getType()).isEqualTo(JobType.LOAD);
+        assertThat(load.getOutcome()).isEqualTo(JobOutcome.SUCCEEDED);
+        assertThat(load.getFanficTitle()).isEqualTo("Part 1: Заголовок");
+        assertThat(load.getDoneCount()).isEqualTo(2);
+        assertThat(load.getTotalCount()).isEqualTo(2);
+        assertThat(load.getFinishedAt()).isAfterOrEqualTo(load.getStartedAt());
+    }
+
+    @Test
+    void retryingFailedJobsLoadsAFailedStoryAgain() {
+        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        createdId = fanficService.create(new CreateFanficRequest(url)).getId();
+        awaitJobFinished(createdId);
+        assertThat(fanficService.get(createdId).getStatus()).isEqualTo(FanficStatus.FAILED);
+
+        String storyId = fanficService.get(createdId).getExternalId();
+        reset(scraperService);
+        when(scraperService.fetchInfo(any(), any())).thenReturn(new ScrapedFanficInfo(
+                storyId, "Part 1: Заголовок", "Description", "T", "English", "Romance", "A., B.",
+                2, 1000, 1, 2, 3, null));
+        chapterText("first");
+
+        RetryService.Retried retried = retryService.retryFailed(RetryService.Request.ALL);
+        awaitJobFinished(createdId);
+
+        assertThat(retried.stories()).isGreaterThanOrEqualTo(1);
+        assertThat(fanficService.get(createdId).getStatus()).isEqualTo(FanficStatus.PARSED);
+        assertThat(historyOf(createdId)).extracting(JobRun::getType, JobRun::getOutcome).containsExactly(
+                tuple(JobType.UPDATE, JobOutcome.SUCCEEDED),
+                tuple(JobType.LOAD, JobOutcome.FAILED));
+        assertThat(historyOf(createdId).getLast().getMessage()).contains("blocked");
     }
 
     @Test
@@ -289,6 +343,11 @@ class FanficReparseIT {
         Fanfic fanfic = fanficService.get(createdId);
         assertThat(fanfic.getStatus()).as(fanfic.getErrorMessage()).isEqualTo(FanficStatus.PARSED);
         return fanfic;
+    }
+
+    private List<JobRun> historyOf(UUID fanficId) {
+        return jobHistory.list(new JobHistory.Filter(null, null, fanficId, null),
+                PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "startedAt"))).getContent();
     }
 
     private void awaitJobFinished(UUID id) {

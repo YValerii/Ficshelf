@@ -6,6 +6,12 @@
         <span class="list-header__count">{{ countLabel() }}</span>
       }
     </div>
+    @if (retryableCount() > 0) {
+      <button matButton="tonal" type="button" class="retry-failed" (click)="retryFailed.emit()">
+        <mat-icon aria-hidden="true">replay</mat-icon>
+        {{ i18n.t('list.retryFailed', { count: retryableCount() }) }}
+      </button>
+    }
     @if (totalElements() > 0) {
       <button matIconButton type="button"
               [matTooltip]="i18n.t('list.checkAll')"
@@ -15,6 +21,10 @@
       </button>
     }
   </div>
+
+  @if (totalElements() > 0 || filtering()) {
+    <app-fanfic-filters />
+  }
 
   @if (failed()) {
     <div class="message" role="alert">
@@ -63,6 +73,16 @@
           </div>
         </div>
       }
+    </div>
+  } @else if (filtering()) {
+    <div class="message" role="status">
+      <span class="message__icon"><mat-icon aria-hidden="true">search_off</mat-icon></span>
+      <h3>{{ i18n.t('filters.noMatchTitle') }}</h3>
+      <p>{{ i18n.t('filters.noMatchText') }}</p>
+      <button matButton="tonal" type="button" (click)="clearFilters.emit()">
+        <mat-icon aria-hidden="true">filter_alt_off</mat-icon>
+        {{ i18n.t('filters.clearAll') }}
+      </button>
     </div>
   } @else {
     <div class="message">

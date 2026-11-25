@@ -90,6 +90,12 @@ public class AudioController {
                 audioService.chapters(audiobook).stream().map(AudiobookDetailResponse.Chapter::from).toList());
     }
 
+    /** Stops a queued or running narration; the chapters narrated so far stay playable. */
+    @PostMapping("/fanfics/{id}/audio/{source}/cancel")
+    public AudiobookResponse cancel(@PathVariable UUID id, @PathVariable String source) {
+        return toResponse(audioService.cancel(id, source));
+    }
+
     @DeleteMapping("/fanfics/{id}/audio/{source}")
     public ResponseEntity<Void> delete(@PathVariable UUID id, @PathVariable String source) {
         audioService.delete(id, source);

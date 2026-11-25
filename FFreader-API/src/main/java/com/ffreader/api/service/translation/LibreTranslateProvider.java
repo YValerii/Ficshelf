@@ -10,6 +10,8 @@ import org.springframework.web.client.RestClientResponseException;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,6 +39,9 @@ public class LibreTranslateProvider implements TranslationProvider {
     private final RestClient client;
     private final String apiKey;
     private final String url;
+    private static final Duration SOURCES_TTL = Duration.ofMinutes(5);
+    private volatile Set<String> sources;
+    private volatile Instant sourcesFetchedAt = Instant.EPOCH;
 
     public LibreTranslateProvider(RestClient.Builder builder, FfreaderProperties.Translation properties) {
         String url = properties != null && properties.libretranslateUrl() != null && !properties.libretranslateUrl().isBlank()
@@ -49,9 +54,21 @@ public class LibreTranslateProvider implements TranslationProvider {
 
     @Override
     public List<String> translate(List<String> texts, String targetLanguage) {
+        return translate(TranslationRequest.of(texts, targetLanguage));
+    }
+
+    /**
+     * Uses the story's language when LibreTranslate has a model for it. Detecting it instead goes
+     * wrong for short lines such as "Okay." or a name, which then come back untranslated.
+     * LibreTranslate translates each text on its own, so the context isn't sent.
+     */
+    @Override
+    public List<String> translate(TranslationRequest request) {
+        List<String> texts = request.texts();
+        String targetLanguage = request.targetLanguage();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("q", texts);
-        body.put("source", "auto");
+        body.put("source", sourceOrAuto(request.sourceLanguage()));
         body.put("target", targetLanguage);
         body.put("format", "text");
         if (apiKey != null && !apiKey.isBlank()) {
@@ -116,6 +133,36 @@ public class LibreTranslateProvider implements TranslationProvider {
     @Override
     public String name() {
         return "LibreTranslate";
+    }
+
+    private String sourceOrAuto(String source) {
+        if (source == null || source.isBlank()) {
+            return "auto";
+        }
+        Set<String> sources = installedSources();
+        // Unknown when it can't be asked: try the language, its own error explains what is wrong.
+        return sources == null || sources.contains(source) ? source : "auto";
+    }
+
+    /** Source languages with an installed model, asked again every few minutes. */
+    private Set<String> installedSources() {
+        Instant now = Instant.now();
+        if (sources == null || sourcesFetchedAt.plus(SOURCES_TTL).isBefore(now)) {
+            try {
+                LanguageEntry[] entries = client.get().uri("/languages").retrieve().body(LanguageEntry[].class);
+                Set<String> codes = new HashSet<>();
+                if (entries != null) {
+                    for (LanguageEntry entry : entries) {
+                        codes.add(entry.code());
+                    }
+                }
+                sources = codes;
+            } catch (RestClientException e) {
+                sources = null;
+            }
+            sourcesFetchedAt = now;
+        }
+        return sources;
     }
 
     /** 400 means an unsupported language or similar, 403 a bad key: retrying won't help. 429 and 5xx will. */

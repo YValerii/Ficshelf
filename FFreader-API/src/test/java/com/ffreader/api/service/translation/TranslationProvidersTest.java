@@ -122,7 +122,47 @@ class TranslationProvidersTest {
         assertThatThrownBy(() -> provider.translate(List.of("a", "b"), "uk")).isInstanceOf(TranslationException.class);
     }
 
+    @Test
+    void libreTranslateUsesTheStorysLanguageWhenItHasAModelForIt() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://lt:5000/languages")).andRespond(withSuccess(
+                "[{\"code\":\"en\",\"targets\":[\"uk\"]},{\"code\":\"es\",\"targets\":[\"uk\"]}]", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://lt:5000/translate"))
+                .andExpect(jsonPath("$.source").value("es"))
+                .andRespond(withSuccess("{\"translatedText\":[\"Гаразд.\"]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://lt:5000/translate"))
+                .andExpect(jsonPath("$.source").value("auto"))
+                .andRespond(withSuccess("{\"translatedText\":[\"Так.\"]}", MediaType.APPLICATION_JSON));
+
+        var provider = new LibreTranslateProvider(builder, settings("http://lt:5000", null, null));
+
+        assertThat(provider.translate(new TranslationRequest(List.of("Vale."), "es", "uk", List.of())))
+                .containsExactly("Гаразд.");
+        // No model for Klingon: detected instead. The language list is remembered for a while.
+        assertThat(provider.translate(new TranslationRequest(List.of("Ja'"), "tlh", "uk", List.of())))
+                .containsExactly("Так.");
+        server.verify();
+    }
+
     // ---- DeepL ----------------------------------------------------------
+
+    @Test
+    void deepLSendsTheSourceLanguageAndThePrecedingParagraphsAsContext() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://api-free.deepl.com/v2/translate"))
+                .andExpect(jsonPath("$.source_lang").value("EN"))
+                .andExpect(jsonPath("$.context").value("She smiled.\n\nHe sighed."))
+                .andExpect(jsonPath("$.split_sentences").value("nonewlines"))
+                .andRespond(withSuccess("{\"translations\":[{\"text\":\"Так.\"}]}", MediaType.APPLICATION_JSON));
+
+        var provider = new DeepLProvider(builder, settings(null, null, "abc:fx"));
+
+        assertThat(provider.translate(new TranslationRequest(
+                List.of("Yes."), "en", "uk", List.of("She smiled.", "He sighed.")))).containsExactly("Так.");
+        server.verify();
+    }
 
     @Test
     void deepLUsesTheFreeHostForFreeKeys() {

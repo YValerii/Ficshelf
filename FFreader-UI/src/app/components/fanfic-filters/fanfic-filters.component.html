@@ -1,0 +1,168 @@
+@let f = filter();
+
+<div class="filters" role="search">
+  <div class="filters__bar">
+    <label class="search">
+      <mat-icon class="search__icon" aria-hidden="true">search</mat-icon>
+      <span class="visually-hidden">{{ i18n.t('filters.search') }}</span>
+      <input class="search__input" type="search" autocomplete="off"
+             [formControl]="search"
+             [placeholder]="i18n.t('filters.search')">
+      @if (search.value) {
+        <button matIconButton type="button" class="search__clear"
+                [attr.aria-label]="i18n.t('filters.clearSearch')"
+                (click)="clearSearch()">
+          <mat-icon aria-hidden="true">close</mat-icon>
+        </button>
+      }
+    </label>
+
+    <button matButton="outlined" type="button" class="filters__toggle"
+            [class.filters__toggle--on]="activeCount() > 0"
+            [attr.aria-expanded]="expanded()"
+            aria-controls="filter-menus"
+            (click)="expanded.set(!expanded())">
+      <mat-icon aria-hidden="true">tune</mat-icon>
+      {{ i18n.t('filters.toggle') }}
+      @if (activeCount() > 0) {
+        <span class="filters__count">{{ activeCount() }}</span>
+      }
+    </button>
+
+    <button matButton type="button" class="filters__sort" [matMenuTriggerFor]="sortMenu"
+            [attr.aria-label]="i18n.t('filters.sort') + ': ' + sortLabel(f.sort)">
+      <mat-icon aria-hidden="true">sort</mat-icon>
+      <span class="filters__sort-label">{{ sortLabel(f.sort) }}</span>
+    </button>
+  </div>
+
+  @if (expanded()) {
+    <div class="filters__menus" id="filter-menus">
+      @for (list of lists(); track list.field) {
+        <button type="button" class="pill" [class.pill--on]="selectedCount(list.field) > 0"
+                [matMenuTriggerFor]="listMenu" [matMenuTriggerData]="{ list }"
+                [disabled]="list.options.length === 0 && selectedCount(list.field) === 0">
+          <mat-icon aria-hidden="true">{{ list.icon }}</mat-icon>
+          {{ i18n.t(list.label) }}
+          @if (selectedCount(list.field) > 0) {
+            <span class="pill__count">{{ selectedCount(list.field) }}</span>
+          }
+          <mat-icon class="pill__arrow" aria-hidden="true">arrow_drop_down</mat-icon>
+        </button>
+      }
+
+      <button type="button" class="pill" [class.pill--on]="f.pairing || f.hasPairing != null"
+              [matMenuTriggerFor]="pairingMenu">
+        <mat-icon aria-hidden="true">favorite</mat-icon>
+        {{ i18n.t('filters.pairing') }}
+        <mat-icon class="pill__arrow" aria-hidden="true">arrow_drop_down</mat-icon>
+      </button>
+
+      <button type="button" class="pill" [class.pill--on]="!!f.size" [matMenuTriggerFor]="sizeMenu">
+        <mat-icon aria-hidden="true">straighten</mat-icon>
+        {{ i18n.t('filters.size') }}
+        <mat-icon class="pill__arrow" aria-hidden="true">arrow_drop_down</mat-icon>
+      </button>
+
+      <button type="button" class="pill" [class.pill--on]="f.completed != null" [matMenuTriggerFor]="completionMenu">
+        <mat-icon aria-hidden="true">flag</mat-icon>
+        {{ i18n.t('filters.completion') }}
+        <mat-icon class="pill__arrow" aria-hidden="true">arrow_drop_down</mat-icon>
+      </button>
+    </div>
+  }
+
+  @if (chips().length > 0) {
+    <div class="filters__active">
+      <mat-chip-set [attr.aria-label]="i18n.t('filters.toggle')">
+        @for (chip of chips(); track chip.label) {
+          <mat-chip (removed)="chip.remove()">
+            {{ chip.label }}
+            <button matChipRemove [attr.aria-label]="i18n.t('filters.remove', { value: chip.label })">
+              <mat-icon>cancel</mat-icon>
+            </button>
+          </mat-chip>
+        }
+      </mat-chip-set>
+      <button matButton type="button" class="filters__clear" (click)="clearAll()">
+        {{ i18n.t('filters.clearAll') }}
+      </button>
+    </div>
+  }
+</div>
+
+<mat-menu #listMenu="matMenu" class="filter-menu">
+  <ng-template matMenuContent let-list="list">
+    @for (option of list.options; track option.value) {
+      <button mat-menu-item type="button" role="menuitemcheckbox"
+              [attr.aria-checked]="isSelected(list.field, option.value)"
+              (click)="$event.stopPropagation(); toggle(list.field, option.value)">
+        <mat-icon aria-hidden="true">{{ isSelected(list.field, option.value) ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+        <span class="option">
+          <span class="option__value">{{ option.value }}</span>
+          <span class="option__count">{{ option.count }}</span>
+        </span>
+      </button>
+    } @empty {
+      <p class="menu-note">{{ i18n.t('filters.noOptions') }}</p>
+    }
+  </ng-template>
+</mat-menu>
+
+<mat-menu #pairingMenu="matMenu" class="filter-menu">
+  <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.hasPairing === true"
+          (click)="setPairing(null, f.hasPairing === true ? null : true)">
+    <mat-icon aria-hidden="true">{{ f.hasPairing === true ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+    <span>{{ i18n.t('filters.anyPairing') }}</span>
+  </button>
+  <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.hasPairing === false"
+          (click)="setPairing(null, f.hasPairing === false ? null : false)">
+    <mat-icon aria-hidden="true">{{ f.hasPairing === false ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+    <span>{{ i18n.t('filters.noPairing') }}</span>
+  </button>
+  @if (pairings().length > 0) {
+    <mat-divider />
+  }
+  @for (option of pairings(); track option.value) {
+    <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.pairing === option.value"
+            (click)="setPairing(f.pairing === option.value ? null : option.value)">
+      <mat-icon aria-hidden="true">{{ f.pairing === option.value ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+      <span class="option">
+        <span class="option__value">{{ option.value }}</span>
+        <span class="option__count">{{ option.count }}</span>
+      </span>
+    </button>
+  }
+</mat-menu>
+
+<mat-menu #sizeMenu="matMenu">
+  @for (size of sizes; track size) {
+    <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.size === size"
+            (click)="setSize(f.size === size ? null : size)">
+      <mat-icon aria-hidden="true">{{ f.size === size ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+      <span>{{ sizeLabel(size) }}</span>
+    </button>
+  }
+</mat-menu>
+
+<mat-menu #completionMenu="matMenu">
+  <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.completed === true"
+          (click)="setCompleted(f.completed === true ? null : true)">
+    <mat-icon aria-hidden="true">{{ f.completed === true ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+    <span>{{ i18n.t('filters.complete') }}</span>
+  </button>
+  <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.completed === false"
+          (click)="setCompleted(f.completed === false ? null : false)">
+    <mat-icon aria-hidden="true">{{ f.completed === false ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+    <span>{{ i18n.t('filters.inProgress') }}</span>
+  </button>
+</mat-menu>
+
+<mat-menu #sortMenu="matMenu" xPosition="before">
+  @for (sort of sorts; track sort) {
+    <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.sort === sort" (click)="setSort(sort)">
+      <mat-icon aria-hidden="true">{{ f.sort === sort ? 'check' : '' }}</mat-icon>
+      <span>{{ sortLabel(sort) }}</span>
+    </button>
+  }
+</mat-menu>

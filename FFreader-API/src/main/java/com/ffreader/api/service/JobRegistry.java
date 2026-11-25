@@ -24,6 +24,8 @@ public class JobRegistry {
     private final Map<UUID, StoryJob> storyJobs = new HashMap<>();
     /** Translation and audio jobs, as "translation:uk" or "audio:original". */
     private final Map<UUID, Set<String>> sideJobs = new HashMap<>();
+    /** Running side jobs asked to stop, as "fanficId/translation:uk". Cleared when the job ends. */
+    private final Set<String> cancelRequests = new HashSet<>();
 
     /** @return false if the story already has a job, or any of its translations or audiobooks is running */
     public synchronized boolean tryReserveStory(UUID fanficId, StoryJob job) {
@@ -64,6 +66,54 @@ public class JobRegistry {
         return isRunningSide(fanficId, audioKey(source));
     }
 
+    /**
+     * Asks a running translation to stop at its next checkpoint.
+     *
+     * @return false if it isn't running, so there is nothing to ask
+     */
+    public synchronized boolean requestTranslationCancel(UUID fanficId, String language) {
+        return requestCancel(fanficId, translationKey(language));
+    }
+
+    public synchronized boolean isTranslationCancelRequested(UUID fanficId, String language) {
+        return cancelRequests.contains(cancelKey(fanficId, translationKey(language)));
+    }
+
+    /** Same as {@link #requestTranslationCancel}, for an audiobook. */
+    public synchronized boolean requestAudioCancel(UUID fanficId, String source) {
+        return requestCancel(fanficId, audioKey(source));
+    }
+
+    public synchronized boolean isAudioCancelRequested(UUID fanficId, String source) {
+        return cancelRequests.contains(cancelKey(fanficId, audioKey(source)));
+    }
+
+    private boolean requestCancel(UUID fanficId, String key) {
+        if (!isRunningSide(fanficId, key)) {
+            return false;
+        }
+        cancelRequests.add(cancelKey(fanficId, key));
+        return true;
+    }
+
+    /**
+     * Reloading a story's general information only reads its first page and stored chapters, so
+     * it runs beside translations and narration, but not beside a story job.
+     *
+     * @return false if the story has a job, or its information is already being reloaded
+     */
+    public synchronized boolean tryReserveInfo(UUID fanficId) {
+        return tryReserveSide(fanficId, INFO_KEY);
+    }
+
+    public synchronized void releaseInfo(UUID fanficId) {
+        releaseSide(fanficId, INFO_KEY);
+    }
+
+    public synchronized boolean isRefreshingInfo(UUID fanficId) {
+        return isRunningSide(fanficId, INFO_KEY);
+    }
+
     public synchronized boolean isRunning(UUID fanficId, StoryJob job) {
         return storyJobs.get(fanficId) == job;
     }
@@ -76,6 +126,7 @@ public class JobRegistry {
     }
 
     private void releaseSide(UUID fanficId, String key) {
+        cancelRequests.remove(cancelKey(fanficId, key));
         Set<String> keys = sideJobs.get(fanficId);
         if (keys != null) {
             keys.remove(key);
@@ -87,6 +138,12 @@ public class JobRegistry {
 
     private boolean isRunningSide(UUID fanficId, String key) {
         return sideJobs.getOrDefault(fanficId, Set.of()).contains(key);
+    }
+
+    private static final String INFO_KEY = "info";
+
+    private static String cancelKey(UUID fanficId, String key) {
+        return fanficId + "/" + key;
     }
 
     private static String translationKey(String language) {

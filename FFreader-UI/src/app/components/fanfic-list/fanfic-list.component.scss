@@ -137,3 +137,9 @@ mat-paginator {
     opacity: 0.45;
   }
 }
+
+// Sits beside the "check all" button, at the right of the header.
+.retry-failed {
+  margin-left: auto;
+  margin-right: -8px;
+}

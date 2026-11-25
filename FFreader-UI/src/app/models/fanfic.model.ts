@@ -1,6 +1,13 @@
 export type FanficStatus = 'PENDING' | 'PARSING' | 'PARSED_PARTIALLY' | 'PARSED' | 'FAILED';
 
-export type TranslationStatus = 'PENDING' | 'TRANSLATING' | 'TRANSLATED' | 'TRANSLATED_PARTIALLY' | 'FAILED';
+export type TranslationStatus =
+  | 'PENDING'
+  | 'TRANSLATING'
+  | 'TRANSLATED'
+  | 'TRANSLATED_PARTIALLY'
+  | 'FAILED'
+  /** Stopped on request; what was done is kept. */
+  | 'CANCELLED';
 
 export interface Translation {
   /** ISO 639-1 code, e.g. "uk". */
@@ -16,7 +23,7 @@ export interface Translation {
   updatedAt: string | null;
 }
 
-export type AudioStatus = 'PENDING' | 'GENERATING' | 'READY' | 'READY_PARTIALLY' | 'FAILED';
+export type AudioStatus = 'PENDING' | 'GENERATING' | 'READY' | 'READY_PARTIALLY' | 'FAILED' | 'CANCELLED';
 
 /** "original", or the language code of the translation an audiobook reads. */
 export type AudioSource = string;
@@ -129,6 +136,16 @@ export interface Fanfic {
   language: string | null;
   genre: string | null;
   characters: string | null;
+  /** The site's section, e.g. "Books". */
+  category: string | null;
+  /** e.g. "Harry Potter". */
+  fandom: string | null;
+  /** e.g. ["Harry P./Daphne G."]. */
+  pairings: string[];
+  /** The author marked the story complete. */
+  completed: boolean;
+  /** When the site says a chapter was last published. */
+  siteUpdatedAt: string | null;
   chaptersCount: number | null;
   loadedChaptersCount: number | null;
   words: number | null;
@@ -154,6 +171,77 @@ export interface Fanfic {
   audiobooks: Audiobook[];
   /** Where reading stopped in each edition that was opened in the reader. */
   readingPositions: ReadingPosition[];
+}
+
+export interface Facet {
+  value: string;
+  count: number;
+}
+
+/** The values the library's stories have for each filter, most common first. */
+export interface FanficFacets {
+  categories: Facet[];
+  fandoms: Facet[];
+  genres: Facet[];
+  ratings: Facet[];
+  languages: Facet[];
+  characters: Facet[];
+  pairings: Facet[];
+}
+
+export type SizeFilter = 'short' | 'medium' | 'long' | 'epic';
+
+export const SIZE_RANGES: Record<SizeFilter, { min?: number; max?: number }> = {
+  short: { max: 9_999 },
+  medium: { min: 10_000, max: 49_999 },
+  long: { min: 50_000, max: 149_999 },
+  epic: { min: 150_000 }
+};
+
+export type SortField = 'createdAt' | 'siteUpdatedAt' | 'publishedAt' | 'title' | 'words' | 'favs';
+
+/** What the library list is narrowed down to; empty fields don't filter. */
+export interface FanficFilter {
+  q: string;
+  category: string[];
+  fandom: string[];
+  genre: string[];
+  rating: string[];
+  language: string[];
+  character: string[];
+  pairing: string | null;
+  hasPairing: boolean | null;
+  size: SizeFilter | null;
+  completed: boolean | null;
+  sort: SortField;
+}
+
+export const EMPTY_FILTER: FanficFilter = {
+  q: '',
+  category: [],
+  fandom: [],
+  genre: [],
+  rating: [],
+  language: [],
+  character: [],
+  pairing: null,
+  hasPairing: null,
+  size: null,
+  completed: null,
+  sort: 'createdAt'
+};
+
+/** Whether anything besides the sort order narrows the list. */
+export function isFiltering(filter: FanficFilter): boolean {
+  return (
+    filter.q.trim() !== '' ||
+    filter.category.length + filter.fandom.length + filter.genre.length > 0 ||
+    filter.rating.length + filter.language.length + filter.character.length > 0 ||
+    filter.pairing != null ||
+    filter.hasPairing != null ||
+    filter.size != null ||
+    filter.completed != null
+  );
 }
 
 export interface PageResponse<T> {

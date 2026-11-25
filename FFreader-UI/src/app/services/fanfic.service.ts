@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 
@@ -7,12 +7,16 @@ import {
   AppliedDefaults,
   Audiobook,
   AudiobookDetail,
+  EMPTY_FILTER,
   Fanfic,
+  FanficFacets,
+  FanficFilter,
   LibrarySettings,
   PageResponse,
   ReaderBook,
   ReaderChapter,
   ReadingPosition,
+  SIZE_RANGES,
   Translation,
   Voice
 } from '../models/fanfic.model';
@@ -26,10 +30,48 @@ export class FanficService {
     return this.http.post<Fanfic>(this.baseUrl, { url });
   }
 
-  list(page: number, size: number): Observable<PageResponse<Fanfic>> {
-    return this.http.get<PageResponse<Fanfic>>(this.baseUrl, {
-      params: { page, size }
-    });
+  list(page: number, size: number, filter: FanficFilter = EMPTY_FILTER): Observable<PageResponse<Fanfic>> {
+    let params = new HttpParams().set('page', page).set('size', size);
+    const add = (name: string, values: string[]) => values.forEach((v) => (params = params.append(name, v)));
+    if (filter.q.trim()) {
+      params = params.set('q', filter.q.trim());
+    }
+    add('category', filter.category);
+    add('fandom', filter.fandom);
+    add('genre', filter.genre);
+    add('rating', filter.rating);
+    add('language', filter.language);
+    add('character', filter.character);
+    if (filter.pairing) {
+      params = params.set('pairing', filter.pairing);
+    }
+    if (filter.hasPairing != null) {
+      params = params.set('hasPairing', filter.hasPairing);
+    }
+    if (filter.size) {
+      const { min, max } = SIZE_RANGES[filter.size];
+      if (min != null) {
+        params = params.set('minWords', min);
+      }
+      if (max != null) {
+        params = params.set('maxWords', max);
+      }
+    }
+    if (filter.completed != null) {
+      params = params.set('completed', filter.completed);
+    }
+    const direction = filter.sort === 'title' ? 'asc' : 'desc';
+    params = params.set('sort', `${filter.sort},${direction}`);
+    return this.http.get<PageResponse<Fanfic>>(this.baseUrl, { params });
+  }
+
+  facets(): Observable<FanficFacets> {
+    return this.http.get<FanficFacets>(`${this.baseUrl}/facets`);
+  }
+
+  /** Reloads only the story's name, description, tags and counts. */
+  refreshInfo(id: string): Observable<Fanfic> {
+    return this.http.post<Fanfic>(`${this.baseUrl}/${id}/refresh-info`, null);
   }
 
   get(id: string): Observable<Fanfic> {
@@ -64,6 +106,10 @@ export class FanficService {
 
   translate(id: string, language: string): Observable<Translation> {
     return this.http.post<Translation>(`${this.baseUrl}/${id}/translations`, { language });
+  }
+
+  cancelTranslation(id: string, language: string): Observable<Translation> {
+    return this.http.post<Translation>(`${this.baseUrl}/${id}/translations/${encodeURIComponent(language)}/cancel`, null);
   }
 
   deleteTranslation(id: string, language: string): Observable<void> {
@@ -127,6 +173,10 @@ export class FanficService {
 
   audiobook(id: string, source: string): Observable<AudiobookDetail> {
     return this.http.get<AudiobookDetail>(this.audioUrl(id, source));
+  }
+
+  cancelAudiobook(id: string, source: string): Observable<Audiobook> {
+    return this.http.post<Audiobook>(`${this.audioUrl(id, source)}/cancel`, null);
   }
 
   deleteAudiobook(id: string, source: string): Observable<void> {

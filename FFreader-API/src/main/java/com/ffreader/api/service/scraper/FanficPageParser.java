@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 public class FanficPageParser {
 
     private static final Pattern NUMBER = Pattern.compile("[0-9,]+");
+    private static final Pattern XUTIME = Pattern.compile("data-xutime=\"([^\"]*)\"");
 
     private static final String GENRE_NAMES = "Adventure|Angst|Crime|Drama|Family|Fantasy|Friendship|General|Horror"
             + "|Humor|Hurt/Comfort|Mystery|Parody|Poetry|Romance|Sci-Fi|Spiritual|Supernatural|Suspense|Tragedy|Western";
@@ -61,7 +62,8 @@ public class FanficPageParser {
         }
 
         String rating = extractRating(metaSpan);
-        Instant publishedAt = extractPublished(metaSpan);
+        Instant publishedAt = extractDate(metaSpan, "Published:");
+        Instant updatedAt = extractDate(metaSpan, "Updated:");
         String externalId = extractField(metaSpan.text(), "id:");
 
         List<String> tokens = splitTokens(metaSpan.text());
@@ -98,9 +100,26 @@ public class FanficPageParser {
             chapters = 1; // one-shot with no explicit "Chapters:" token
         }
 
+        boolean completed = tokens.stream().anyMatch(t -> t.startsWith("Status:") && t.contains("Complete"));
+
+        // Breadcrumb above the story: "Books > Harry Potter", or "Crossover > Naruto + Harry Potter Crossover".
+        String category = null;
+        String fandom = null;
+        Element breadcrumb = doc.selectFirst("#pre_story_links");
+        if (breadcrumb != null) {
+            List<String> links = breadcrumb.select("a").eachText().stream()
+                    .map(String::strip).filter(t -> !t.isEmpty()).toList();
+            if (!links.isEmpty()) {
+                category = links.getFirst();
+                if (links.size() > 1) {
+                    fandom = links.getLast().replaceFirst("\\s+Crossover$", "").strip();
+                }
+            }
+        }
+
         return new ScrapedFanficInfo(
                 externalId, title, description, rating, language, genre, characters,
-                chapters, words, reviews, favs, follows, publishedAt
+                chapters, words, reviews, favs, follows, publishedAt, category, fandom, completed, updatedAt
         );
     }
 
@@ -143,14 +162,22 @@ public class FanficPageParser {
         return ratingLink.text().replace("Fiction", "").trim();
     }
 
-    private Instant extractPublished(Element metaSpan) {
-        Element timeEl = metaSpan.selectFirst("span[data-xutime]");
-        if (timeEl == null) {
+    /**
+     * The date after a label. The site writes "Updated: &lt;span data-xutime&gt;" only for stories
+     * that have been updated, always before "Published:", so each date is found by its label.
+     */
+    private Instant extractDate(Element metaSpan, String label) {
+        String html = metaSpan.html();
+        int labelAt = html.indexOf(label);
+        if (labelAt < 0) {
+            return null;
+        }
+        Matcher m = XUTIME.matcher(html);
+        if (!m.find(labelAt)) {
             return null;
         }
         try {
-            long epochSeconds = Long.parseLong(timeEl.attr("data-xutime").trim());
-            return Instant.ofEpochSecond(epochSeconds);
+            return Instant.ofEpochSecond(Long.parseLong(m.group(1).trim()));
         } catch (NumberFormatException e) {
             return null;
         }

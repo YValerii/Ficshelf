@@ -6,13 +6,18 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Translates whole chapters through a {@link TranslationProvider}: splits the text into paragraphs,
  * sends them in batches that stay under the size limit, retries failed requests with a growing
  * delay, and puts the result back together with the paragraph breaks intact.
+ * <p>
+ * Each batch goes with the source language, when known, and the paragraphs before it as context,
+ * so the service neither guesses the language of a short line such as "Okay." nor loses who is
+ * speaking between batches. Paragraphs without letters, such as scene breaks, aren't sent at all.
  */
 @Slf4j
 public class ChapterTranslator {
@@ -23,7 +28,25 @@ public class ChapterTranslator {
         void sleep(long millis) throws InterruptedException;
     }
 
+    /**
+     * How one job translates.
+     *
+     * @param sourceLanguage ISO 639-1 code of the original, or null to let the service detect it
+     * @param checkpoint     run before each request; throws to stop the job, such as when it is cancelled
+     */
+    public record Options(String sourceLanguage, Runnable checkpoint) {
+
+        public static Options none() {
+            return new Options(null, () -> {
+            });
+        }
+    }
+
     private static final int MAX_TEXTS_PER_REQUEST = 50;
+    /** Paragraphs before a batch sent as context, and how long they may be together. */
+    private static final int CONTEXT_PARAGRAPHS = 3;
+    private static final int CONTEXT_CHARS = 1000;
+    private static final Pattern LETTER = Pattern.compile("\\p{L}");
 
     private final TranslationProvider provider;
     private final int maxChunkChars;
@@ -43,6 +66,10 @@ public class ChapterTranslator {
 
     /** Translates text whose paragraphs are separated by blank lines, keeping that layout. */
     public String translateText(String text, String targetLanguage) {
+        return translateText(text, targetLanguage, Options.none());
+    }
+
+    public String translateText(String text, String targetLanguage, Options options) {
         if (text == null || text.isBlank()) {
             return "";
         }
@@ -53,7 +80,7 @@ public class ChapterTranslator {
                 paragraphs.add(clean);
             }
         }
-        return String.join("\n\n", translateParagraphs(paragraphs, targetLanguage));
+        return String.join("\n\n", translateParagraphs(paragraphs, targetLanguage, options));
     }
 
     /** Translates a short text such as a title. Blank input comes back unchanged. */
@@ -71,6 +98,11 @@ public class ChapterTranslator {
 
     /** Translates each text on its own, in as few requests as the size limit allows. */
     public List<String> translateParagraphs(List<String> paragraphs, String targetLanguage) {
+        return translateParagraphs(paragraphs, targetLanguage, Options.none());
+    }
+
+    public List<String> translateParagraphs(List<String> paragraphs, String targetLanguage, Options options) {
+        Options opts = options != null ? options : Options.none();
         // Paragraphs too long for one request are cut into pieces, remembering which paragraph each belongs to.
         List<String> pieces = new ArrayList<>();
         List<Integer> owners = new ArrayList<>();
@@ -81,39 +113,73 @@ public class ChapterTranslator {
             }
         }
 
-        List<String> translatedPieces = new ArrayList<>(pieces.size());
-        List<String> batch = new ArrayList<>();
+        String[] translatedPieces = new String[pieces.size()];
+        List<Integer> batch = new ArrayList<>();
         int batchChars = 0;
-        for (String piece : pieces) {
+        for (int i = 0; i < pieces.size(); i++) {
+            String piece = pieces.get(i);
+            if (!LETTER.matcher(piece).find()) {
+                translatedPieces[i] = piece; // "* * *", "~~~", "1." and the like read the same in any language.
+                continue;
+            }
             if (!batch.isEmpty() && (batchChars + piece.length() > maxChunkChars || batch.size() >= MAX_TEXTS_PER_REQUEST)) {
-                translatedPieces.addAll(translateWithRetry(batch, targetLanguage));
+                send(batch, pieces, translatedPieces, targetLanguage, opts);
                 batch = new ArrayList<>();
                 batchChars = 0;
             }
-            batch.add(piece);
+            batch.add(i);
             batchChars += piece.length();
         }
         if (!batch.isEmpty()) {
-            translatedPieces.addAll(translateWithRetry(batch, targetLanguage));
+            send(batch, pieces, translatedPieces, targetLanguage, opts);
         }
 
         List<StringBuilder> joined = new ArrayList<>();
         paragraphs.forEach(p -> joined.add(new StringBuilder()));
-        for (int i = 0; i < translatedPieces.size(); i++) {
+        for (int i = 0; i < translatedPieces.length; i++) {
             StringBuilder paragraph = joined.get(owners.get(i));
             if (!paragraph.isEmpty()) {
                 paragraph.append(' ');
             }
-            paragraph.append(translatedPieces.get(i).strip());
+            paragraph.append(translatedPieces[i].strip());
         }
         return joined.stream().map(StringBuilder::toString).toList();
     }
 
-    private List<String> translateWithRetry(List<String> texts, String targetLanguage) {
+    private void send(List<Integer> batch, List<String> pieces, String[] out, String targetLanguage, Options options) {
+        options.checkpoint().run();
+        List<String> texts = batch.stream().map(pieces::get).toList();
+        TranslationRequest request = new TranslationRequest(
+                texts, options.sourceLanguage(), targetLanguage, contextBefore(batch.getFirst(), pieces));
+        List<String> translated = translateWithRetry(request);
+        for (int i = 0; i < batch.size(); i++) {
+            out[batch.get(i)] = translated.get(i);
+        }
+    }
+
+    /** The few pieces before the given one, in order, within the context size limit. */
+    private static List<String> contextBefore(int index, List<String> pieces) {
+        List<String> context = new ArrayList<>();
+        int chars = 0;
+        for (int i = index - 1; i >= 0 && context.size() < CONTEXT_PARAGRAPHS; i--) {
+            String piece = pieces.get(i);
+            if (!LETTER.matcher(piece).find()) {
+                continue;
+            }
+            if (chars + piece.length() > CONTEXT_CHARS) {
+                break;
+            }
+            context.addFirst(piece);
+            chars += piece.length();
+        }
+        return context;
+    }
+
+    private List<String> translateWithRetry(TranslationRequest request) {
         long delay = retryDelayMs;
         for (int attempt = 1; ; attempt++) {
             try {
-                return provider.translate(List.copyOf(texts), targetLanguage);
+                return provider.translate(request);
             } catch (TranslationException e) {
                 if (!e.isRetryable() || attempt >= maxAttempts) {
                     throw e;

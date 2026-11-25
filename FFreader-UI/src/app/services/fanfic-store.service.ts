@@ -4,14 +4,20 @@ import { catchError, EMPTY, filter, finalize, interval, Observable, Subject, swi
 
 import {
   Audiobook,
+  EMPTY_FILTER,
   Fanfic,
+  FanficFacets,
+  FanficFilter,
+  isFiltering,
   isAudioRunning,
   isStoryBusy,
   isTranslationRunning,
   ReadingPosition,
   Translation
 } from '../models/fanfic.model';
+import { FailedSummary, Retried, retryableCount, RetryRequest } from '../models/jobs.model';
 import { FanficService } from './fanfic.service';
+import { JobsService } from './jobs.service';
 
 const POLL_INTERVAL_MS = 4000;
 
@@ -19,6 +25,7 @@ const POLL_INTERVAL_MS = 4000;
 @Injectable({ providedIn: 'root' })
 export class FanficStore {
   private readonly api = inject(FanficService);
+  private readonly jobs = inject(JobsService);
   private readonly reload = new Subject<{ silent: boolean }>();
 
   readonly fanfics = signal<Fanfic[]>([]);
@@ -27,6 +34,14 @@ export class FanficStore {
   readonly pageSize = signal(10);
   readonly loading = signal(true);
   readonly failed = signal(false);
+  readonly filter = signal<FanficFilter>(EMPTY_FILTER);
+  readonly filtering = computed(() => isFiltering(this.filter()));
+  /** What the filter menus offer; refreshed when stories are added, removed or reloaded. */
+  readonly facets = signal<FanficFacets | null>(null);
+  private readonly reloadFacets = new Subject<void>();
+  /** Failed and partly finished stories, translations and audiobooks, for "Retry failed". */
+  readonly failedSummary = signal<FailedSummary | null>(null);
+  readonly retryableCount = computed(() => retryableCount(this.failedSummary()));
 
   /** Target languages: fetched afresh on each subscription, as the translator's installed languages can change. */
   readonly translationLanguages$ = this.api.translationLanguages();
@@ -51,6 +66,21 @@ export class FanficStore {
       )
       .subscribe();
 
+    // Whenever the list is fetched, so the count follows jobs as they fail and are retried.
+    this.reload
+      .pipe(
+        switchMap(() => this.jobs.failedSummary().pipe(catchError(() => EMPTY))),
+        takeUntilDestroyed(destroyRef)
+      )
+      .subscribe((summary) => this.failedSummary.set(summary));
+
+    this.reloadFacets
+      .pipe(
+        switchMap(() => this.api.facets().pipe(catchError(() => EMPTY))),
+        takeUntilDestroyed(destroyRef)
+      )
+      .subscribe((facets) => this.facets.set(facets));
+
     interval(POLL_INTERVAL_MS)
       .pipe(
         filter(() => this.hasActiveJobs()),
@@ -63,6 +93,39 @@ export class FanficStore {
 
   refresh(): void {
     this.reload.next({ silent: false });
+    this.reloadFacets.next();
+  }
+
+  /** Narrows the list down, starting again from the first page. */
+  setFilter(filter: FanficFilter): void {
+    this.filter.set(filter);
+    this.pageIndex.set(0);
+    this.reload.next({ silent: false });
+  }
+
+  updateFilter(change: Partial<FanficFilter>): void {
+    this.setFilter({ ...this.filter(), ...change });
+  }
+
+  clearFilters(): void {
+    this.setFilter({ ...EMPTY_FILTER, sort: this.filter().sort });
+  }
+
+  refreshInfo(id: string): Observable<Fanfic> {
+    return this.api.refreshInfo(id).pipe(tap((fanfic) => this.replace({ ...fanfic, checkingForUpdates: true })));
+  }
+
+  cancelTranslation(id: string, language: string): Observable<Translation> {
+    // The job stops at its next step; polling shows when it has.
+    return this.api.cancelTranslation(id, language).pipe(tap(() => this.reload.next({ silent: true })));
+  }
+
+  cancelAudiobook(id: string, source: string): Observable<Audiobook> {
+    return this.api.cancelAudiobook(id, source).pipe(tap(() => this.reload.next({ silent: true })));
+  }
+
+  retryFailed(request: RetryRequest): Observable<Retried> {
+    return this.jobs.retryFailed(request).pipe(tap(() => this.refresh()));
   }
 
   setPage(pageIndex: number, pageSize: number): void {
@@ -210,7 +273,7 @@ export class FanficStore {
     if (!silent) {
       this.loading.set(true);
     }
-    return this.api.list(this.pageIndex(), this.pageSize()).pipe(
+    return this.api.list(this.pageIndex(), this.pageSize(), this.filter()).pipe(
       tap((page) => {
         // Deleting the only story on the last page leaves this page empty.
         if (page.content.length === 0 && page.page > 0) {

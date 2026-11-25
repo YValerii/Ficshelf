@@ -73,13 +73,16 @@ public record FfreaderProperties(Scraper scraper, Cors cors, Storage storage, Up
     }
 
     /**
-     * @param provider       libretranslate or deepl
+     * @param provider       libretranslate, deepl or llm
      * @param languages      target languages offered to users, as ISO 639-1 codes
      * @param maxChunkChars  upper bound on the characters sent in one request
      * @param maxAttempts    tries per request before a chapter is given up on
      * @param retryDelayMs   wait before the first retry; doubles on each further retry
      * @param poolSize       translation jobs that may run at the same time
      * @param autoUpdate     translate new chapters automatically after a story is updated
+     * @param llmUrl         OpenAI-compatible API of the llm provider, e.g. Ollama's http://localhost:11434/v1
+     * @param llmModel       the model it translates with, e.g. gemma3:12b
+     * @param llmApiKey      sent as a bearer token; not needed for a local server
      */
     public record Translation(String provider,
                               String libretranslateUrl,
@@ -90,7 +93,22 @@ public record FfreaderProperties(Scraper scraper, Cors cors, Storage storage, Up
                               int maxAttempts,
                               long retryDelayMs,
                               int poolSize,
-                              boolean autoUpdate) {
+                              boolean autoUpdate,
+                              String llmUrl,
+                              String llmModel,
+                              String llmApiKey) {
+
+        @ConstructorBinding
+        public Translation {
+        }
+
+        /** Without the llm provider's settings. */
+        public Translation(String provider, String libretranslateUrl, String libretranslateApiKey, String deeplApiKey,
+                           List<String> languages, int maxChunkChars, int maxAttempts, long retryDelayMs,
+                           int poolSize, boolean autoUpdate) {
+            this(provider, libretranslateUrl, libretranslateApiKey, deeplApiKey, languages, maxChunkChars,
+                    maxAttempts, retryDelayMs, poolSize, autoUpdate, null, null, null);
+        }
 
         public static final List<String> DEFAULT_LANGUAGES = List.of(
                 "en", "uk", "pl", "de", "fr", "es", "it", "pt", "cs", "nl", "tr", "ru", "ja", "ko");

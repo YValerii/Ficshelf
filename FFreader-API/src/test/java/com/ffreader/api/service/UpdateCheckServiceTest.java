@@ -53,7 +53,8 @@ class UpdateCheckServiceTest {
         when(fanficRepository.findById(ID)).thenReturn(Optional.of(fanfic));
         when(webDriverFactory.newDriver()).thenAnswer(call -> mock(WebDriver.class));
         service = new UpdateCheckService(fanficRepository, scraperService, webDriverFactory, jobRegistry,
-                Runnable::run, new FfreaderProperties(null, null, null, new FfreaderProperties.Updates(true), null));
+                Runnable::run, new FfreaderProperties(null, null, null, new FfreaderProperties.Updates(true), null),
+                mock(JobHistory.class));
     }
 
     @Test

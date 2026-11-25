@@ -3,6 +3,9 @@ package com.ffreader.api.service.audio;
 import com.ffreader.api.config.FfreaderProperties;
 import com.ffreader.api.domain.AudioChapter;
 import com.ffreader.api.domain.AudioStatus;
+import com.ffreader.api.domain.JobOutcome;
+import com.ffreader.api.domain.JobType;
+import com.ffreader.api.service.JobHistory;
 import com.ffreader.api.domain.Audiobook;
 import com.ffreader.api.domain.Chapter;
 import com.ffreader.api.domain.ChapterTranslation;
@@ -23,6 +26,7 @@ import com.ffreader.api.repository.ChapterRepository;
 import com.ffreader.api.repository.ChapterTranslationRepository;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.repository.TranslationRepository;
+import com.ffreader.api.service.JobCancelledException;
 import com.ffreader.api.service.JobRegistry;
 import com.ffreader.api.service.pdf.HtmlToTextConverter;
 import com.ffreader.api.service.text.TextSplitter;
@@ -97,6 +101,7 @@ public class AudioService {
     private final JobRegistry jobRegistry;
     private final SpeechClient speechClient;
     private final HtmlToTextConverter htmlToTextConverter;
+    private final JobHistory jobHistory;
     private final Executor executor;
     private final Path audioDir;
     private final int maxChunkChars;
@@ -122,7 +127,9 @@ public class AudioService {
                         SpeechClient speechClient,
                         HtmlToTextConverter htmlToTextConverter,
                         @Qualifier("audioTaskExecutor") Executor executor,
-                        FfreaderProperties properties) {
+                        FfreaderProperties properties,
+                        JobHistory jobHistory) {
+        this.jobHistory = jobHistory;
         this.audiobookRepository = audiobookRepository;
         this.audioChapterRepository = audioChapterRepository;
         this.fanficRepository = fanficRepository;
@@ -285,6 +292,25 @@ public class AudioService {
         }
     }
 
+    /**
+     * Stops a queued or running narration. A running one stops before its next request; the
+     * chapters narrated until then stay playable, and narrating again continues from there.
+     */
+    public Audiobook cancel(UUID fanficId, String source) {
+        Audiobook audiobook = get(fanficId, source);
+        String src = audiobook.getSource();
+        if (!WAITING.contains(audiobook.getStatus())) {
+            return audiobook;
+        }
+        if (jobRegistry.requestAudioCancel(fanficId, src)) {
+            log.info("Cancelling the '{}' audiobook of fanfic {}", src, fanficId);
+            return audiobook;
+        }
+        // Queued behind the story's own job, so nothing is running yet.
+        mark(audiobook, AudioStatus.CANCELLED, null);
+        return audiobook;
+    }
+
     public void delete(UUID fanficId, String source) {
         Audiobook audiobook = get(fanficId, source);
         deleteReserved(audiobook);
@@ -420,10 +446,27 @@ public class AudioService {
         if (fanfic == null) {
             return;
         }
+        UUID fanficId = fanfic.getId();
+        String src = audiobook.getSource();
+        // Cancelled while it waited in the queue.
+        if (audiobook.getStatus() == AudioStatus.CANCELLED) {
+            return;
+        }
+        if (jobRegistry.isAudioCancelRequested(fanficId, src)) {
+            mark(audiobook, AudioStatus.CANCELLED, null);
+            return;
+        }
         mark(audiobook, AudioStatus.GENERATING, null);
+        UUID runId = jobHistory.start(JobType.NARRATE, fanfic, src);
+        Runnable checkpoint = () -> {
+            if (jobRegistry.isAudioCancelRequested(fanficId, src)) {
+                throw new JobCancelledException();
+            }
+        };
 
         List<SourceChapter> chapters = List.of();
         String errorMessage = null;
+        boolean cancelled = false;
         try {
             chapters = sourceChapters(audiobook, fanfic);
             if (chapters.isEmpty()) {
@@ -439,7 +482,7 @@ public class AudioService {
                 if (existing != null) {
                     audioChapterRepository.delete(existing); // Its file was lost; narrate it again.
                 }
-                done.put(chapter.number(), audioChapterRepository.save(narrate(audiobook, chapter)));
+                done.put(chapter.number(), audioChapterRepository.save(narrate(audiobook, chapter, checkpoint)));
                 // Lets the UI show how far the job has got, and the player use finished chapters.
                 List<AudioChapter> current = covered(done.values(), chapters);
                 audiobook.setGeneratedChaptersCount(current.size());
@@ -448,16 +491,53 @@ public class AudioService {
             }
             log.info("Narrated fanfic {} ('{}', {} chapters) with {}", fanfic.getExternalId(),
                     audiobook.getSource(), chapters.size(), audiobook.getVoice());
+        } catch (JobCancelledException e) {
+            log.info("Cancelled the '{}' audiobook of fanfic {}", src, fanfic.getExternalId());
+            cancelled = true;
         } catch (Exception e) {
             log.error("Failed to narrate fanfic {} ('{}')", fanfic.getId(), audiobook.getSource(), e);
             errorMessage = e.getMessage();
         } finally {
-            finish(audiobook, chapters, errorMessage);
+            try {
+                finish(audiobook, chapters, errorMessage, cancelled);
+            } finally {
+                jobHistory.finish(runId, fanfic.getTitle(), resultOf(audiobook, chapters.size()));
+            }
         }
     }
 
+    private static JobHistory.Result resultOf(Audiobook audiobook, int chapters) {
+        JobOutcome outcome = switch (audiobook.getStatus()) {
+            case READY -> JobOutcome.SUCCEEDED;
+            case READY_PARTIALLY -> JobOutcome.PARTIAL;
+            case CANCELLED -> JobOutcome.CANCELLED;
+            default -> JobOutcome.FAILED;
+        };
+        return JobHistory.Result.of(outcome, audiobook.getGeneratedChaptersCount(), chapters, audiobook.getErrorMessage());
+    }
+
+    /**
+     * Narrates a failed or partly narrated audiobook again with the same voice, continuing from
+     * the chapters it has.
+     *
+     * @param waitForText the text is still being translated; the translation starts this when it finishes
+     * @return false if it is already being narrated
+     */
+    public boolean retry(Audiobook audiobook, boolean waitForText) {
+        if (jobRegistry.isGeneratingAudio(audiobook.getFanficId(), audiobook.getSource())) {
+            return false;
+        }
+        audiobook.setStatus(AudioStatus.PENDING);
+        audiobook.setErrorMessage(null);
+        Audiobook saved = audiobookRepository.save(audiobook);
+        if (!waitForText) {
+            scheduleQuietly(saved);
+        }
+        return true;
+    }
+
     /** Narrates one chapter into its MP3 file, written in full before it replaces anything. */
-    private AudioChapter narrate(Audiobook audiobook, SourceChapter chapter) throws IOException {
+    private AudioChapter narrate(Audiobook audiobook, SourceChapter chapter, Runnable checkpoint) throws IOException {
         Path target = editionDir(audiobook.getFanficId(), audiobook.getSource())
                 .resolve("%04d.mp3".formatted(chapter.number()));
         Files.createDirectories(target.getParent());
@@ -466,6 +546,7 @@ public class AudioService {
         try (OutputStream out = Files.newOutputStream(partial)) {
             // MP3 frames from the same encoder settings play back to back, so the pieces simply concatenate.
             for (String chunk : TextSplitter.chunks(chapter.paragraphs(), maxChunkChars)) {
+                checkpoint.run();
                 SpeechClient.Speech speech = synthesizeWithRetry(chunk, audiobook);
                 out.write(speech.mp3());
                 duration += speech.durationSeconds();
@@ -506,7 +587,7 @@ public class AudioService {
     }
 
     /** Drops audio of chapters the text no longer has, and sets the final status. */
-    private void finish(Audiobook audiobook, List<SourceChapter> chapters, String errorMessage) {
+    private void finish(Audiobook audiobook, List<SourceChapter> chapters, String errorMessage, boolean cancelled) {
         List<AudioChapter> all = chapters(audiobook);
         List<AudioChapter> kept = all;
         if (!chapters.isEmpty()) {
@@ -521,7 +602,9 @@ public class AudioService {
         audiobook.setGeneratedChaptersCount(kept.size());
         audiobook.setDurationSeconds(totalDuration(kept));
         AudioStatus status;
-        if (kept.isEmpty()) {
+        if (cancelled && kept.size() < chapters.size()) {
+            status = AudioStatus.CANCELLED;
+        } else if (kept.isEmpty()) {
             status = AudioStatus.FAILED;
         } else if (errorMessage == null && kept.size() >= chapters.size()) {
             status = AudioStatus.READY;
