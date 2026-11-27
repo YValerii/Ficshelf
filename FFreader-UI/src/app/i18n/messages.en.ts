@@ -325,6 +325,17 @@ export const en = {
   'paginator.last': 'Last page',
   'paginator.range': '{start} – {end} of {total}',
 
+  // Pagination and stories not loaded yet
+  'list.pagination': 'Pages',
+  'list.paginationTop': 'Pages, above the list',
+  'list.goToPage': 'Page',
+  'list.goToPageOf': { one: 'Go to page, of {count}', other: 'Go to page, of {count}' },
+  'list.ofPages': { one: 'of {count}', other: 'of {count}' },
+  'list.hideNotLoaded': { one: 'Hide {count} not loaded', other: 'Hide {count} not loaded' },
+  'list.showNotLoaded': { one: 'Show {count} not loaded', other: 'Show {count} not loaded' },
+  'list.notLoadedHint': 'Leave out stories that are queued, still loading for the first time, or failed to load',
+  'list.notLoadedHiddenHint': 'Stories that are queued, still loading for the first time, or failed to load are hidden',
+
   // Navigation
   'nav.library': 'Library',
   'nav.history': 'Activity',

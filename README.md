@@ -168,6 +168,15 @@ favorites.
 
 Pairings are the bracketed groups in the site's character list, such as `[Harry P., Daphne G.]`.
 
+While stories are queued or loading, the list header offers **Hide N not loaded**. It leaves out stories
+that haven't finished their first load yet, including ones whose first load failed, so only readable
+stories are listed. A story that is being updated stays visible. The choice is remembered in the
+browser.
+
+The list has page controls above and below it, with buttons for the first and last page, and a
+**Page** box to jump straight to a page. It shows 10, 25, 50 or 100 stories per page; the size you pick
+is remembered in the browser.
+
 ### Updates
 
 Every 6 hours, and whenever you click **Check for new chapters**, the API reads each loaded story's
@@ -485,7 +494,7 @@ nothing useful yet.
 | Method | Path | Description | Responses |
 |--------|------|-------------|-----------|
 | `POST` | `/api/fanfics` | Queue a story; body: `{ "url": "https://www.fanfiction.net/s/..." }` | `202`, `400` invalid URL |
-| `GET` | `/api/fanfics?page=&size=&sort=` | List stories, newest first (default page size 10). Filters: `q` (words in title, description, characters, fandom or genre), `category`, `fandom`, `genre`, `rating`, `language`, `character` (each repeatable), `pairing`, `hasPairing`, `minWords`, `maxWords`, `completed`, `status`. `sort` is one of `createdAt`, `title`, `words`, `favs`, `follows`, `reviews`, `publishedAt`, `siteUpdatedAt`, `chaptersCount`, with `,asc` or `,desc` | `200` |
+| `GET` | `/api/fanfics?page=&size=&sort=` | List stories, newest first (default page size 10). Filters: `q` (words in title, description, characters, fandom or genre), `category`, `fandom`, `genre`, `rating`, `language`, `character` (each repeatable), `pairing`, `hasPairing`, `minWords`, `maxWords`, `completed`, `status`, `loaded` (`true` for stories that finished loading at least once, `false` for the rest). `sort` is one of `createdAt`, `title`, `words`, `favs`, `follows`, `reviews`, `publishedAt`, `siteUpdatedAt`, `chaptersCount`, with `,asc` or `,desc` | `200` |
 | `GET` | `/api/fanfics/facets` | The values stories have for each filter, with counts | `200` |
 | `GET` | `/api/fanfics/{id}` | Get one story and its status | `200`, `404` |
 | `GET` | `/api/fanfics/{id}/download` | Download the PDF | `200`, `404`, `409` not ready |

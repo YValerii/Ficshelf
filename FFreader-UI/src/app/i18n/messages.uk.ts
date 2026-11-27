@@ -342,6 +342,32 @@ export const uk: Messages = {
   'paginator.last': 'Остання сторінка',
   'paginator.range': '{start} – {end} з {total}',
 
+  // Сторінки та ще не завантажені історії
+  'list.pagination': 'Сторінки',
+  'list.paginationTop': 'Сторінки, над списком',
+  'list.goToPage': 'Сторінка',
+  'list.goToPageOf': {
+    one: 'Перейти до сторінки, з {count}',
+    few: 'Перейти до сторінки, з {count}',
+    many: 'Перейти до сторінки, з {count}',
+    other: 'Перейти до сторінки, з {count}'
+  },
+  'list.ofPages': { one: 'з {count}', few: 'з {count}', many: 'з {count}', other: 'з {count}' },
+  'list.hideNotLoaded': {
+    one: 'Сховати {count} незавантажену',
+    few: 'Сховати {count} незавантажені',
+    many: 'Сховати {count} незавантажених',
+    other: 'Сховати {count} незавантажених'
+  },
+  'list.showNotLoaded': {
+    one: 'Показати {count} незавантажену',
+    few: 'Показати {count} незавантажені',
+    many: 'Показати {count} незавантажених',
+    other: 'Показати {count} незавантажених'
+  },
+  'list.notLoadedHint': 'Не показувати історії в черзі, ті, що ще вперше завантажуються, і ті, що не завантажились',
+  'list.notLoadedHiddenHint': 'Історії в черзі, ті, що ще вперше завантажуються, і ті, що не завантажились, приховано',
+
   // Навігація
   'nav.library': 'Бібліотека',
   'nav.history': 'Активність',
