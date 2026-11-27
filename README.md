@@ -1,41 +1,172 @@
-# FFreader
+# Ficshelf
 
-FFreader turns [fanfiction.net](https://www.fanfiction.net) stories into downloadable PDFs.
-Paste a story link into the web UI and the backend scrapes every chapter in the background,
-stores the story in PostgreSQL and builds a single readable PDF. Stories can be kept up to date as
-authors publish new chapters, translated into other languages with their own PDF, and narrated as
-audiobooks you can listen to in the browser or download as MP3s. The interface is available in
-English and Ukrainian.
+**Your fanfiction library on your own server.** Paste a [fanfiction.net](https://www.fanfiction.net)
+link and Ficshelf loads every chapter in the background, builds a clean PDF, translates the story,
+narrates it as an audiobook, and lets you read or listen in the browser. It keeps stories up to date
+as authors publish new chapters. The interface is available in English and Ukrainian.
 
-## Repository layout
+> Ficshelf used to be called FFreader. The folders, Java packages, database, Docker volumes and
+> `ffreader.*` settings keep the old name, so an existing installation keeps its library when it
+> updates.
 
-| Path | Description | Stack |
-|------|-------------|-------|
-| [`FFreader-API/`](FFreader-API) | REST API, scraper and PDF generator | Java 25, Spring Boot 4.1, Selenium, jsoup, PDFBox, Flyway |
-| [`FFreader-UI/`](FFreader-UI) | Web interface | Angular 22, Angular Material |
-| [`FFreader-TTS/`](FFreader-TTS) | Speech service that narrates audiobooks | Python 3.12, [Piper](https://github.com/OHF-Voice/piper1-gpl), [edge-tts](https://github.com/rany2/edge-tts), LAME |
+## Features
 
-## How it works
+- **A searchable library.** Search titles, descriptions, characters, fandoms and genres; filter by
+  fandom, pairing, rating, length, language or completion; sort by date, length or favorites.
+- **Built for big libraries.** Add hundreds of stories at once. Every story's details show up first,
+  then the chapters load, then translations and audiobooks follow. The app bar shows how many jobs
+  are queued.
+- **PDFs.** One clean PDF per story and per translation, or all of them as a ZIP.
+- **New chapters.** Each story is checked for new chapters every 6 hours, and only the new ones are
+  downloaded.
+- **Translations.** LibreTranslate (free, self-hosted), DeepL, or a local LLM through Ollama.
+- **Audiobooks.** Natural online voices or offline Piper voices, with a player that remembers where you
+  stopped on any device.
+- **A reader.** Read in the browser, with adjustable text and themes, and your reading position saved.
+- **Activity.** A history of every background job, with one-click retry for anything that failed.
 
+## Contents
+
+- [Quick start with Docker](#quick-start-with-docker)
+- [Loading a large library](#loading-a-large-library)
+- [Using Ficshelf](#using-ficshelf)
+- [How it works](#how-it-works)
+- [Development](#development)
+- [API reference](#api-reference)
+- [Configuration](#configuration)
+- [PDF text support](#pdf-text-support)
+- [Known limitations](#known-limitations)
+
+## Quick start with Docker
+
+The only requirement is Docker with the Compose plugin. One command clones, builds and starts it:
+
+```bash
+git clone https://github.com/YValerii/FFreader.git && cd FFreader && sh deploy.sh
 ```
-Browser (Angular, :4200) --REST--> API (Spring Boot, :8080) --> PostgreSQL (:5432)
-                                     |
-                                     +--> headless Chrome --> fanfiction.net
-                                     +--> extraction .txt files and generated PDFs on disk
+
+Then open Ficshelf at <http://localhost:8081>. The first build takes a few minutes.
+
+Run `sh deploy.sh` again to rebuild everything and restart the containers. Stories and PDFs are kept,
+but a restart interrupts any story that is being parsed. Add `--local` to also build on your machine
+and run the API unit tests, which needs JDK 25 and a supported Node version.
+
+On Windows, with Docker Desktop running, use `deploy.cmd` instead: double-click it, or run it from a
+terminal. It does the same through PowerShell (`deploy.ps1`), without changing the execution policy;
+add `-Local` for the local build and tests. From PowerShell you can also run `.\deploy.ps1` directly
+if your execution policy allows scripts.
+
+If the project is already cloned, `docker compose up --build -d` from the repository root also starts
+it.
+
+Compose starts PostgreSQL, then the API once the database is healthy, then the UI once the API is
+healthy. The UI serves the app through nginx and forwards `/api` to the API. PostgreSQL is also
+published, on `127.0.0.1:5432` only, for local development.
+
+| Command | What it does |
+|---------|--------------|
+| `docker compose ps` | Show service status |
+| `docker compose logs -f api` | Follow the API logs |
+| `docker compose down` | Stop everything and keep your stories |
+| `docker compose down -v` | Stop everything and **delete all stories, PDFs, audiobooks and downloaded models** |
+
+To rebuild after changing the code, run `docker compose up --build -d` again.
+
+Compose reads these optional settings from the environment or a `.env` file next to
+`docker-compose.yml`:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FFREADER_PORT` | `8081` | Port the app is available on |
+| `FFREADER_DB_PORT` | `5432` | Port PostgreSQL is published on, on this machine only |
+| `POSTGRES_PASSWORD` | `ffreader` | Database password; only takes effect when the database is first created |
+| `FFREADER_TTS_PORT` | `5002` | Port the speech service is published on, on this machine only |
+| `FFREADER_SCRAPER_POOL_SIZE` | `3` | Stories loaded at the same time; see [Running on a small server](#running-on-a-small-server) |
+| `FFREADER_STRICT_PRIORITY` | `true` | Hold translations and narration back while stories load |
+
+The API image runs Google Chrome, which is only published for Linux on amd64. On ARM machines it
+runs under emulation, which hasn't been tested.
+
+## Loading a large library
+
+Ficshelf is built to take a whole library at once, such as several hundred links, and to keep a
+small machine like a mini PC busy without overloading it.
+
+### Adding many stories
+
+The queue has no limit, so you can add stories as fast as you like. There is no bulk import in the
+UI yet; with your links in `links.txt`, one per line, this adds them all through the API:
+
+```bash
+while read -r url; do
+  curl -s -o /dev/null -w "%{http_code} $url\n" -H 'Content-Type: application/json' \
+       -d "{\"url\": \"$url\"}" http://localhost:8081/api/fanfics
+done < links.txt
 ```
 
-1. `POST /api/fanfics` validates the URL, saves the story as `PENDING` and returns `202 Accepted`.
-2. A background job on the `fanficTaskExecutor` thread pool reads the story metadata, then loads
-   each chapter in headless Chrome. Every page load uses its own browser, which is closed afterwards.
-   A chapter is retried up to 10 times before the job gives up.
-3. Each chapter is saved to the `chapters` table and to an extraction file on disk.
-4. The saved chapters are converted to plain text and assembled into one PDF. If only some
-   chapters were loaded, a PDF is still built from those.
-5. The UI polls the list every 4 seconds while any story on the current page is in progress, and
-   enables the download button once the PDF is ready.
+Each line prints `202` when the story is queued. Adding a story that is already in the library loads
+it again.
 
-Submitting a story that already exists parses it again and replaces its chapters and PDF. If that
-story is still being parsed, the request returns its current state and no second job starts.
+### What runs first
+
+Background work runs in four stages, and an earlier stage always goes first:
+
+| Stage | What it does | Shown in the queue tooltip as |
+|-------|--------------|-------------------------------|
+| 1. Details | Loads the story's first page: title, description, tags, chapter count and chapter 1 | Story details |
+| 2. Chapters | Loads the remaining chapters and builds the PDF | Chapters |
+| 3. Translation | Translates the story into the languages from the library settings | Translations |
+| 4. Narration | Narrates the original and each translation | Audiobooks |
+
+So after you add 750 stories, every one of them shows its title, description, tags and size before
+any chapters load. Then the chapters load, in the order the stories were added. Stories added while
+chapters are loading get their details read between two chapters, without waiting for the current
+story to finish. Translations wait until no story is loading, and narration waits until nothing is
+loading or being translated.
+
+The **queue counter** in the app bar shows how many jobs are queued or running. Hover over it to see
+the count for each stage, or click it to open **Activity**. The scheduled check for new chapters
+skips its round while stories are loading.
+
+### Running on a small server
+
+Loading (Chrome), translating (LibreTranslate) and narrating (Piper) all compete for the same CPU
+and memory. The defaults suit a mini PC with 4 cores and 8–16 GB of memory. Set these in a `.env`
+file next to `docker-compose.yml` and run `docker compose up -d` again:
+
+| Variable | Default | When to change it |
+|----------|---------|-------------------|
+| `FFREADER_SCRAPER_POOL_SIZE` | `3` | Stories loaded at the same time, each in its own Chrome (about 300 MB each). Use `2` with 4 GB of memory, or `4`–`6` on a bigger machine. More doesn't always help: the site slows down, or shows challenge pages, to clients that send many requests. |
+| `FFREADER_STRICT_PRIORITY` | `true` | Set it to `false` to let translations and narration run while stories are still loading, if the machine has CPU to spare. |
+| `TTS_EDGE_ENABLED` | `true` | The natural (Edge) voices are generated online and take almost no CPU, while Piper voices use a lot. Leave it on unless you need narration to work offline. |
+| `FFREADER_TRANSLATION_PROVIDER` | `libretranslate` | LibreTranslate needs about 2 GB of memory and a lot of CPU. DeepL's free plan does the work on DeepL's servers instead. |
+
+Loading is also lighter than it used to be:
+
+- Each worker keeps one Chrome open across pages instead of starting a new one for every page. The
+  browser is restarted after 50 pages (`ffreader.scraper.pages-per-browser`), after a failed page,
+  and when there has been no work for 30 seconds.
+- Pages are read as soon as their HTML is ready, without downloading images, ads or trackers.
+- Chapter 1 comes from the same page as the story's details, so it isn't loaded twice.
+- A failed page is retried after 2, 4, 8, 16 and then every 30 seconds, instead of immediately. This
+  gives a slow or rate-limiting site time to recover.
+
+To see what the server is doing, run `docker compose logs -f api` for the API's log, or `docker stats`
+for each container's CPU and memory use.
+
+## Using Ficshelf
+
+### Finding stories
+
+The search box above the list matches every word you type against the title, description,
+characters, fandom and genre. **Filters** narrows the list by fandom, genre, characters, rating,
+language, category, pairing (a specific one, any, or none), length (under 10k, 10–50k, 50–150k,
+over 150k words) and whether the story is complete. The menus list only values your library has,
+most common first, with how many stories each has. Clicking a fandom or pairing on a card filters by
+it. The list can be sorted by date added, last site update, publication date, title, length or
+favorites.
+
+Pairings are the bracketed groups in the site's character list, such as `[Harry P., Daphne G.]`.
 
 ### Updates
 
@@ -50,20 +181,8 @@ category, fandom, pairings, counts, dates and completion. It doesn't touch the c
 rebuilt from the stored chapters so its title page matches. Stories added before category, fandom
 and completion were stored need this once to show them.
 
-Jobs live in memory, so stories and translations interrupted by a restart are resumed when the API
-starts again; stories continue with their missing chapters.
-
-### Finding stories
-
-The search box above the list matches every word you type against the title, description,
-characters, fandom and genre. **Filters** narrows the list by fandom, genre, characters, rating,
-language, category, pairing (a specific one, any, or none), length (under 10k, 10–50k, 50–150k,
-over 150k words) and whether the story is complete. The menus list only values your library has,
-most common first, with how many stories each has. Clicking a fandom or pairing on a card filters by
-it. The list can be sorted by date added, last site update, publication date, title, length or
-favorites.
-
-Pairings are the bracketed groups in the site's character list, such as `[Harry P., Daphne G.]`.
+One browser serves a whole round of checks, and the scheduled round is skipped while stories are
+being loaded.
 
 ### Translations
 
@@ -162,6 +281,16 @@ The player stays docked at the bottom of the page while you browse:
 Audiobooks also appear in the card's **Download** menu. Narration runs beside translations, but like
 them it holds back loading or reloading the story until it finishes.
 
+### Reading
+
+**Read** on a card opens the story in the app, one chapter at a time. With translations, it asks
+which version to read. The reader remembers where you stopped in each version, so **Continue reading**
+reopens it at the same paragraph, on any device. The card shows how far you have read.
+
+- Contents, previous and next chapter (← →), Esc or Back to close
+- Text size, serif or sans, line spacing, and a light, sepia or dark page, remembered in the browser
+- **Listen** plays the version's audiobook from the chapter on screen
+
 ### Library settings
 
 The **tune** button in the app bar sets what happens to every story you add. By default each new
@@ -174,16 +303,6 @@ story is translated into Ukrainian and gets audiobooks:
 Each step uses the language's recommended voice. Stories added before a change are left alone;
 **Apply to my library** gives every story whatever the current settings call for and it lacks. The
 settings are kept in the database. `ffreader.defaults.*` sets their starting values.
-
-### Reading
-
-**Read** on a card opens the story in the app, one chapter at a time. With translations, it asks
-which version to read. The reader remembers where you stopped in each version, so **Continue reading**
-reopens it at the same paragraph, on any device. The card shows how far you have read.
-
-- Contents, previous and next chapter (← →), Esc or Back to close
-- Text size, serif or sans, line spacing, and a light, sepia or dark page, remembered in the browser
-- **Listen** plays the version's audiobook from the chapter on screen
 
 ### Activity and retrying failed jobs
 
@@ -204,65 +323,51 @@ including partly finished ones. Nothing starts over: stories load only their mis
 translations and audiobooks fill in the chapters they lack. Stories go first, so a translation of a
 story that is retried too waits for it and then translates its new chapters.
 
+## How it works
+
+```
+Browser (Angular, :4200) --REST--> API (Spring Boot, :8080) --> PostgreSQL (:5432)
+                                     |
+                                     +--> headless Chrome --> fanfiction.net
+                                     +--> LibreTranslate / DeepL / LLM     (translations)
+                                     +--> speech service (edge-tts, Piper) (audiobooks)
+                                     +--> extraction .txt files, PDFs and MP3s on disk
+```
+
+1. `POST /api/fanfics` validates the URL, saves the story as `PENDING` and returns `202 Accepted`.
+2. A **details job** on the scrape queue loads the story's first page in headless Chrome and stores
+   its title, description, tags, counts, dates, chapter count and chapter 1. The story then waits as
+   `PENDING` for its chapters.
+3. When no details jobs are left, a **chapters job** loads each chapter not stored yet, one page at a
+   time. A page is tried up to 10 times, with longer waits between tries, before the job gives up.
+4. Each chapter is saved to the `chapters` table and to an extraction file on disk.
+5. The saved chapters are converted to plain text and assembled into one PDF. If only some chapters
+   loaded, a PDF is still built from those.
+6. Translations and audiobooks that the library settings call for are queued. They start once no
+   story is loading (see [What runs first](#what-runs-first)).
+7. The UI polls the list every 4 seconds while any story on the current page is in progress, and
+   enables the download button once the PDF is ready.
+
+Submitting a story that already exists parses it again and replaces its chapters and PDF. If that
+story is still being parsed, the request returns its current state and no second job starts.
+
+Jobs live in memory. When the API starts again after a restart, it continues the interrupted
+stories, translations and audiobooks. A story whose details were already read goes straight to its
+missing chapters.
+
 ### Story statuses
 
 | Status | Meaning | PDF available |
 |--------|---------|---------------|
-| `PENDING` | Queued, waiting for a worker thread | No |
-| `PARSING` | Scraping chapters and building the PDF | No |
+| `PENDING` | Queued: waiting for its details to be read, or, once they are, for its chapters | No, unless an earlier load made one |
+| `PARSING` | Reading its details, or loading chapters and building the PDF | No, unless an earlier load made one |
 | `PARSED` | All chapters loaded and the PDF was generated | Yes |
 | `PARSED_PARTIALLY` | Some chapters were loaded, or PDF generation failed; see `errorMessage` | If it was generated |
 | `FAILED` | No chapters were loaded; see `errorMessage` | No |
 
-## Quick start with Docker
+## Development
 
-The only requirement is Docker with the Compose plugin. One command clones, builds and starts it:
-
-```bash
-git clone https://github.com/YValerii/FFreader.git && cd FFreader && sh deploy.sh
-```
-
-Then open <http://localhost:8081>. The first build takes a few minutes.
-
-Run `sh deploy.sh` again to rebuild everything and restart the containers. Stories and PDFs are kept,
-but a restart interrupts any story that is being parsed. Add `--local` to also build on your machine
-and run the API unit tests, which needs JDK 25 and a supported Node version.
-
-On Windows, with Docker Desktop running, use `deploy.cmd` instead: double-click it, or run it from a
-terminal. It does the same through PowerShell (`deploy.ps1`), without changing the execution policy;
-add `-Local` for the local build and tests. From PowerShell you can also run `.\deploy.ps1` directly
-if your execution policy allows scripts.
-
-If the project is already cloned, `docker compose up --build -d` from the repository root also starts
-it.
-
-Compose starts PostgreSQL, then the API once the database is healthy, then the UI once the API is
-healthy. The UI serves the app through nginx and forwards `/api` to the API. PostgreSQL is also
-published, on `127.0.0.1:5432` only, for local development.
-
-| Command | What it does |
-|---------|--------------|
-| `docker compose ps` | Show service status |
-| `docker compose logs -f api` | Follow the API logs |
-| `docker compose down` | Stop everything and keep your stories |
-| `docker compose down -v` | Stop everything and **delete all stories, PDFs, audiobooks and downloaded models** |
-
-To rebuild after changing the code, run `docker compose up --build -d` again.
-
-Compose reads these optional settings from the environment or a `.env` file next to
-`docker-compose.yml`:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `FFREADER_PORT` | `8081` | Port the app is available on |
-| `FFREADER_DB_PORT` | `5432` | Port PostgreSQL is published on, on this machine only |
-| `POSTGRES_PASSWORD` | `ffreader` | Database password; only takes effect when the database is first created |
-| `FFREADER_TTS_PORT` | `5002` | Port the speech service is published on, on this machine only |
-
-The API image runs Google Chrome, which is only published for Linux on amd64. On ARM machines it
-runs under emulation, which hasn't been tested.
-
-## Prerequisites for local development
+### Prerequisites for local development
 
 To work on the code without Docker for the apps, you need:
 
@@ -278,7 +383,7 @@ Maven 3.10 on first use. On Windows PowerShell, run it as `.\mvnw`.
 
 The API needs internet access at startup to resolve the Chrome driver, and while scraping.
 
-## Running locally
+### Running locally
 
 Run each part in its own terminal, starting from the repository root. This uses the same database
 as the full Docker setup above. PDFs are stored separately, so downloading a story that the other
@@ -333,7 +438,7 @@ Press `Ctrl+C` in the API and UI terminals, then stop the database:
 docker compose down      # keeps the data; add -v to delete all stories and PDFs as well
 ```
 
-## Building
+### Building
 
 ```bash
 # API: runs the unit tests and produces FFreader-API/target/ffreader-api.jar
@@ -354,7 +459,7 @@ origin as the API, for example behind a reverse proxy that forwards `/api` to po
 [`environment.ts`](FFreader-UI/src/environments/environment.ts), which points to
 `http://localhost:8080/api`.
 
-## Testing
+### Testing
 
 ```bash
 cd FFreader-API
@@ -367,11 +472,19 @@ docker compose up -d postgres
 Neither integration test contacts fanfiction.net. The UI has no automated tests, so `npm test` does
 nothing useful yet.
 
+### Repository layout
+
+| Path | Description | Stack |
+|------|-------------|-------|
+| [`FFreader-API/`](FFreader-API) | REST API, scraper and PDF generator | Java 25, Spring Boot 4.1, Selenium, jsoup, PDFBox, Flyway |
+| [`FFreader-UI/`](FFreader-UI) | Web interface | Angular 22, Angular Material |
+| [`FFreader-TTS/`](FFreader-TTS) | Speech service that narrates audiobooks | Python 3.12, [Piper](https://github.com/OHF-Voice/piper1-gpl), [edge-tts](https://github.com/rany2/edge-tts), LAME |
+
 ## API reference
 
 | Method | Path | Description | Responses |
 |--------|------|-------------|-----------|
-| `POST` | `/api/fanfics` | Queue a story; body: `{ "url": "https://www.fanfiction.net/s/..." }` | `202`, `400` invalid URL, `503` queue full |
+| `POST` | `/api/fanfics` | Queue a story; body: `{ "url": "https://www.fanfiction.net/s/..." }` | `202`, `400` invalid URL |
 | `GET` | `/api/fanfics?page=&size=&sort=` | List stories, newest first (default page size 10). Filters: `q` (words in title, description, characters, fandom or genre), `category`, `fandom`, `genre`, `rating`, `language`, `character` (each repeatable), `pairing`, `hasPairing`, `minWords`, `maxWords`, `completed`, `status`. `sort` is one of `createdAt`, `title`, `words`, `favs`, `follows`, `reviews`, `publishedAt`, `siteUpdatedAt`, `chaptersCount`, with `,asc` or `,desc` | `200` |
 | `GET` | `/api/fanfics/facets` | The values stories have for each filter, with counts | `200` |
 | `GET` | `/api/fanfics/{id}` | Get one story and its status | `200`, `404` |
@@ -417,6 +530,7 @@ The reader addresses a version the same way, by `original` or a translation's la
 | `GET` | `/api/fanfics/{id}/read/{source}/chapters/{n}` | A chapter's heading, title and paragraphs | `200`, `404` |
 | `GET` | `/api/jobs/history?type=&outcome=&fanficId=&q=&page=&size=` | Job history, newest first; `type` and `outcome` can be repeated; at most 100 per page | `200` |
 | `DELETE` | `/api/jobs/history` | Delete every finished history entry | `204` |
+| `GET` | `/api/jobs/queue` | Jobs queued or running now, per stage: `{ "metadata": 2, "content": 40, "translation": 3, "audio": 1, "total": 46 }` | `200` |
 | `GET` | `/api/jobs/failed` | How many stories, translations and audiobooks failed or finished partly | `200` |
 | `POST` | `/api/jobs/retry-failed` | Retry them; optional body `{ "stories": true, "translations": true, "audiobooks": true, "includePartial": true }` | `202` |
 | `PUT` | `/api/fanfics/{id}/read/{source}/position` | Save the reading position; body: `{ "chapter": 3, "paragraph": 12, "progress": 0.41 }` | `200`, `400`, `404` |
@@ -442,13 +556,15 @@ with an environment variable.
 | `server.port` | `SERVER_PORT` | `8080` | API port |
 | `ffreader.scraper.headless` | `FFREADER_SCRAPER_HEADLESS` | `true` | Set to `false` to watch the browser |
 | `ffreader.scraper.page-load-timeout-seconds` | `FFREADER_SCRAPER_PAGELOADTIMEOUTSECONDS` | `120` | Page load timeout |
-| `ffreader.scraper.pool-size` | `FFREADER_SCRAPER_POOLSIZE` | `10` | Core worker threads; the maximum is twice this value |
+| `ffreader.scraper.pool-size` | `FFREADER_SCRAPER_POOLSIZE` | `3` | Stories loaded at the same time, each with its own Chrome; Compose passes `FFREADER_SCRAPER_POOL_SIZE` |
+| `ffreader.scraper.pages-per-browser` | `FFREADER_SCRAPER_PAGESPERBROWSER` | `50` | Pages a browser loads before it is restarted to free its memory |
+| `ffreader.scraper.retry-delay-ms` | `FFREADER_SCRAPER_RETRYDELAYMS` | `2000` | Wait before retrying a failed page; doubles on each retry, up to 30 s |
+| `ffreader.queue.strict-priority` | `FFREADER_QUEUE_STRICTPRIORITY` | `true` | Run the stages in order: details, chapters, translations, narration; Compose passes `FFREADER_STRICT_PRIORITY` |
 | `ffreader.storage.extraction-dir` | `FFREADER_STORAGE_EXTRACTIONDIR` | `/tmp/ffreader/extractions` | Extraction files |
 | `ffreader.storage.pdf-dir` | `FFREADER_STORAGE_PDFDIR` | `/tmp/ffreader/pdfs` | Generated PDFs |
 | `ffreader.cors.allowed-origins` | `FFREADER_CORS_ALLOWEDORIGINS` | `http://localhost:4200` | Comma-separated list of allowed origins |
-
 | `ffreader.updates.enabled` | `FFREADER_UPDATES_ENABLED` | `true` | Check stories for new chapters in the background |
-| `ffreader.updates.check-interval` | `FFREADER_UPDATES_CHECKINTERVAL` | `PT6H` | Time between background checks (ISO-8601) |
+| `ffreader.updates.check-interval` | `FFREADER_UPDATES_CHECKINTERVAL` | `PT6H` | Time between background checks (ISO-8601); a round is skipped while stories load |
 | `ffreader.translation.provider` | `FFREADER_TRANSLATION_PROVIDER` | `libretranslate` | `libretranslate`, `deepl` or `llm` |
 | `ffreader.translation.libretranslate-url` | `FFREADER_TRANSLATION_LIBRETRANSLATEURL` | `http://localhost:5000` | LibreTranslate address |
 | `ffreader.translation.deepl-api-key` | `FFREADER_TRANSLATION_DEEPLAPIKEY` | | DeepL key; Compose passes `DEEPL_API_KEY` |

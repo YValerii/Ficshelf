@@ -8,6 +8,7 @@ import com.ffreader.api.dto.PageResponse;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.service.JobHistory;
 import com.ffreader.api.service.RetryService;
+import com.ffreader.api.service.queue.JobQueue;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -30,8 +31,11 @@ public class JobsController {
     private final JobHistory jobHistory;
     private final RetryService retryService;
     private final FanficRepository fanficRepository;
+    private final JobQueue jobQueue;
 
-    public JobsController(JobHistory jobHistory, RetryService retryService, FanficRepository fanficRepository) {
+    public JobsController(JobHistory jobHistory, RetryService retryService, FanficRepository fanficRepository,
+                          JobQueue jobQueue) {
+        this.jobQueue = jobQueue;
         this.jobHistory = jobHistory;
         this.retryService = retryService;
         this.fanficRepository = fanficRepository;
@@ -58,6 +62,16 @@ public class JobsController {
         fanficRepository.findAllById(ids).forEach(f -> existing.add(f.getId()));
         return PageResponse.from(runs.map(r -> JobRunResponse.from(r,
                 r.getFanficId() != null && existing.contains(r.getFanficId()))));
+    }
+
+    /** Jobs queued or running now, per stage, in the order they run: details, chapters, translations, audio. */
+    public record QueueResponse(int metadata, int content, int translation, int audio, int total) {
+    }
+
+    @GetMapping("/queue")
+    public QueueResponse queue() {
+        JobQueue.Snapshot s = jobQueue.snapshot();
+        return new QueueResponse(s.metadata(), s.content(), s.translation(), s.audio(), s.total());
     }
 
     /** Deletes every finished entry. */

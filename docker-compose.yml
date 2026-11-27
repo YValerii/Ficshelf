@@ -1,5 +1,5 @@
 # Starts the whole application: docker compose up --build -d
-# Then open http://localhost:8081 (change the port with FFREADER_PORT).
+# Then open Ficshelf at http://localhost:8081 (change the port with FFREADER_PORT).
 # For local development, start only the database: docker compose up -d postgres
 name: ffreader
 
@@ -47,6 +47,9 @@ services:
       FFREADER_TRANSLATION_LLMAPIKEY: ${FFREADER_LLM_API_KEY:-}
       FFREADER_AUDIO_TTSURL: http://tts:5002
       FFREADER_AUDIO_DIR: /data/audio
+      # Stories loaded at the same time, each with its own Chrome. Raise it on a machine with more CPU and memory.
+      FFREADER_SCRAPER_POOLSIZE: ${FFREADER_SCRAPER_POOL_SIZE:-3}
+      FFREADER_QUEUE_STRICTPRIORITY: ${FFREADER_STRICT_PRIORITY:-true}
     volumes:
       - apidata:/data
     healthcheck:

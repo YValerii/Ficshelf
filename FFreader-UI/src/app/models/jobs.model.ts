@@ -80,6 +80,17 @@ export interface Retried {
   skipped: number;
 }
 
+/** Background jobs queued or running now, per stage, in the order they run. */
+export interface QueueStatus {
+  /** Stories whose details (title, tags, chapter count) are still to be read. */
+  metadata: number;
+  /** Stories whose chapters are still to be loaded. */
+  content: number;
+  translation: number;
+  audio: number;
+  total: number;
+}
+
 /** How many things a retry would cover. */
 export function retryableCount(summary: FailedSummary | null, includePartial = true): number {
   if (!summary) {

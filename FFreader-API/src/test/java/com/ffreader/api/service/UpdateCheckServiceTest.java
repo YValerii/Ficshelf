@@ -1,5 +1,6 @@
 package com.ffreader.api.service;
 
+import com.ffreader.api.service.queue.JobQueue;
 import com.ffreader.api.config.FfreaderProperties;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
@@ -54,7 +55,7 @@ class UpdateCheckServiceTest {
         when(webDriverFactory.newDriver()).thenAnswer(call -> mock(WebDriver.class));
         service = new UpdateCheckService(fanficRepository, scraperService, webDriverFactory, jobRegistry,
                 Runnable::run, new FfreaderProperties(null, null, null, new FfreaderProperties.Updates(true), null),
-                mock(JobHistory.class));
+                mock(JobHistory.class), new JobQueue(true));
     }
 
     @Test

@@ -28,9 +28,26 @@ public class FanficScraperService {
         this.parser = parser;
     }
 
-    /** Loads chapter 1 of the story and returns the full metadata block plus chapter 1 content. */
+    /** Loads chapter 1 of the story and returns the story's details. */
     public ScrapedFanficInfo fetchInfo(WebDriver driver, FanficUrl url) {
+        return parseInfo(loadPage(driver, url.toChapterUrl(1)));
+    }
+
+    /** Loads chapter 1 of the story: its details, and the text of chapter 1, from one page load. */
+    public FirstPage fetchFirstPage(WebDriver driver, FanficUrl url) {
         Document doc = loadPage(driver, url.toChapterUrl(1));
+        ScrapedFanficInfo info = parseInfo(doc);
+        ScrapedChapter firstChapter;
+        try {
+            firstChapter = new ScrapedChapter(1, parser.parseChapterContent(doc));
+        } catch (RuntimeException e) {
+            log.debug("The first page of {} had no chapter text: {}", url.storyId(), e.getMessage());
+            firstChapter = null; // Loaded later, like the other chapters.
+        }
+        return new FirstPage(info, firstChapter);
+    }
+
+    private ScrapedFanficInfo parseInfo(Document doc) {
         ScrapedFanficInfo info = parser.parseInfo(doc);
         int chapterCount = parser.parseChapterCountFromSelect(doc, info.chaptersCount());
         if (chapterCount != info.chaptersCount()) {

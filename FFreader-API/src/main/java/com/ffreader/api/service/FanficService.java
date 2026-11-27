@@ -18,7 +18,6 @@ import com.ffreader.api.service.audio.AudioService;
 import com.ffreader.api.service.translation.TranslationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.core.task.TaskRejectedException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -95,6 +94,27 @@ public class FanficService {
         return requeue(id, ParseMode.FULL);
     }
 
+    /**
+     * Continues a load that a restart cut short: a story whose details were read goes on with its
+     * chapters, the others start with their details.
+     */
+    public Fanfic resume(UUID id) {
+        Fanfic fanfic = get(id);
+        if (!parsingService.tryReserve(id)) {
+            throw new FanficBusyException(id);
+        }
+        try {
+            fanfic.setStatus(FanficStatus.PENDING);
+            fanfic.setErrorMessage(null);
+            Fanfic saved = fanficRepository.save(fanfic);
+            parsingService.resumeAsync(saved);
+            return saved;
+        } catch (RuntimeException e) {
+            parsingService.release(id);
+            throw e;
+        }
+    }
+
     private Fanfic requeue(UUID id, ParseMode mode) {
         Fanfic fanfic = get(id);
         if (!parsingService.tryReserve(id)) {
@@ -130,7 +150,7 @@ public class FanficService {
         }
         try {
             parsingService.parseAsync(fanfic.getId());
-        } catch (TaskRejectedException e) {
+        } catch (RuntimeException e) {
             parsingService.release(fanfic.getId());
             throw e;
         }

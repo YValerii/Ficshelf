@@ -34,7 +34,16 @@ ffreader:
   scraper:
     headless: true
     page-load-timeout-seconds: 120
-    pool-size: 10
+    # Stories loaded at the same time, each in its own Chrome (about 300 MB of memory apiece).
+    pool-size: 3
+    # A worker keeps its browser open across pages, and restarts it after this many to free memory.
+    pages-per-browser: 50
+    # Wait before retrying a failed page; doubles on each further retry, up to 30 s.
+    retry-delay-ms: 2000
+  queue:
+    # Work in stages: every queued story's details, then chapters, then translations, then audio.
+    # false lets translations and narration run while stories are still loading.
+    strict-priority: true
   storage:
     extraction-dir: /tmp/ffreader/extractions
     pdf-dir: /tmp/ffreader/pdfs

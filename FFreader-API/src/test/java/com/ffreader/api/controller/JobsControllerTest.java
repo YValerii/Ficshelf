@@ -8,6 +8,8 @@ import com.ffreader.api.exception.GlobalExceptionHandler;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.service.JobHistory;
 import com.ffreader.api.service.RetryService;
+import com.ffreader.api.service.queue.JobQueue;
+import com.ffreader.api.service.queue.Stage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,13 +46,30 @@ class JobsControllerTest {
     @Mock RetryService retryService;
     @Mock FanficRepository fanficRepository;
 
+    private final JobQueue jobQueue = new JobQueue(true);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new JobsController(jobHistory, retryService, fanficRepository))
+        mvc = MockMvcBuilders.standaloneSetup(new JobsController(jobHistory, retryService, fanficRepository, jobQueue))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
+    }
+
+    @Test
+    void countsTheQueuedJobsPerStage() throws Exception {
+        jobQueue.enter(Stage.METADATA);
+        jobQueue.enter(Stage.METADATA);
+        jobQueue.enter(Stage.CONTENT);
+        jobQueue.enter(Stage.AUDIO);
+
+        mvc.perform(get("/api/jobs/queue"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.metadata").value(2))
+                .andExpect(jsonPath("$.content").value(1))
+                .andExpect(jsonPath("$.translation").value(0))
+                .andExpect(jsonPath("$.audio").value(1))
+                .andExpect(jsonPath("$.total").value(4));
     }
 
     @Test

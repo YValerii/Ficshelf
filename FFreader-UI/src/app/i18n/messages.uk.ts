@@ -346,6 +346,16 @@ export const uk: Messages = {
   'nav.library': 'Бібліотека',
   'nav.history': 'Активність',
 
+  // Черга завдань у панелі застосунку
+  'queue.label': {
+    one: '{count} завдання в черзі',
+    few: '{count} завдання в черзі',
+    many: '{count} завдань у черзі',
+    other: '{count} завдання в черзі'
+  },
+  'queue.empty': 'Черга порожня',
+  'queue.breakdown': 'Опис історій: {metadata} · Розділи: {content} · Переклади: {translation} · Аудіокниги: {audio}',
+
   // Повтор невдалих завдань
   'list.retryFailed': {
     one: 'Повторити {count} невдале',

@@ -1,5 +1,6 @@
 package com.ffreader.api.service.audio;
 
+import com.ffreader.api.service.queue.JobQueue;
 import com.ffreader.api.config.FfreaderProperties;
 import com.ffreader.api.domain.AudioChapter;
 import com.ffreader.api.domain.AudioStatus;
@@ -130,7 +131,8 @@ class AudioServiceTest {
         service = new AudioService(audiobookRepository, audioChapterRepository, fanficRepository, chapterRepository,
                 translationRepository, chapterTranslationRepository, jobRegistry, speechClient,
                 new HtmlToTextConverter(), submitted::add,
-                new FfreaderProperties(null, null, null, null, null, settings), mock(JobHistory.class));
+                new FfreaderProperties(null, null, null, null, null, settings), mock(JobHistory.class),
+                new JobQueue(true));
         service.setSleeper(sleeps::add);
     }
 

@@ -27,6 +27,8 @@ import com.ffreader.api.repository.ChapterTranslationRepository;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.repository.TranslationRepository;
 import com.ffreader.api.service.JobCancelledException;
+import com.ffreader.api.service.queue.JobQueue;
+import com.ffreader.api.service.queue.Stage;
 import com.ffreader.api.service.JobRegistry;
 import com.ffreader.api.service.pdf.HtmlToTextConverter;
 import com.ffreader.api.service.text.TextSplitter;
@@ -102,6 +104,7 @@ public class AudioService {
     private final SpeechClient speechClient;
     private final HtmlToTextConverter htmlToTextConverter;
     private final JobHistory jobHistory;
+    private final JobQueue jobQueue;
     private final Executor executor;
     private final Path audioDir;
     private final int maxChunkChars;
@@ -128,8 +131,10 @@ public class AudioService {
                         HtmlToTextConverter htmlToTextConverter,
                         @Qualifier("audioTaskExecutor") Executor executor,
                         FfreaderProperties properties,
-                        JobHistory jobHistory) {
+                        JobHistory jobHistory,
+                        JobQueue jobQueue) {
         this.jobHistory = jobHistory;
+        this.jobQueue = jobQueue;
         this.audiobookRepository = audiobookRepository;
         this.audioChapterRepository = audioChapterRepository;
         this.fanficRepository = fanficRepository;
@@ -418,6 +423,7 @@ public class AudioService {
             log.info("Fanfic {} is busy; the '{}' audiobook will start when it is free", fanficId, src);
             return;
         }
+        jobQueue.enter(Stage.AUDIO);
         try {
             executor.execute(() -> {
                 try {
@@ -425,10 +431,12 @@ public class AudioService {
                 } catch (Exception e) {
                     log.error("Audiobook {} failed unexpectedly", audiobookId, e);
                 } finally {
+                    jobQueue.leave(Stage.AUDIO);
                     jobRegistry.releaseAudio(fanficId, src);
                 }
             });
         } catch (RejectedExecutionException e) {
+            jobQueue.leave(Stage.AUDIO);
             jobRegistry.releaseAudio(fanficId, src);
             throw e;
         }
@@ -452,6 +460,8 @@ public class AudioService {
         if (audiobook.getStatus() == AudioStatus.CANCELLED) {
             return;
         }
+        // Loading and translating go first; this stays queued until nothing is left of either.
+        jobQueue.awaitTurn(Stage.AUDIO, () -> jobRegistry.isAudioCancelRequested(fanficId, src));
         if (jobRegistry.isAudioCancelRequested(fanficId, src)) {
             mark(audiobook, AudioStatus.CANCELLED, null);
             return;
@@ -459,6 +469,8 @@ public class AudioService {
         mark(audiobook, AudioStatus.GENERATING, null);
         UUID runId = jobHistory.start(JobType.NARRATE, fanfic, src);
         Runnable checkpoint = () -> {
+            // Stories and translations queued meanwhile go before this goes on.
+            jobQueue.awaitTurn(Stage.AUDIO, () -> jobRegistry.isAudioCancelRequested(fanficId, src));
             if (jobRegistry.isAudioCancelRequested(fanficId, src)) {
                 throw new JobCancelledException();
             }

@@ -1,5 +1,6 @@
 package com.ffreader.api.service;
 
+import com.ffreader.api.config.FfreaderProperties;
 import com.ffreader.api.domain.Chapter;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
@@ -8,17 +9,18 @@ import com.ffreader.api.domain.JobType;
 import com.ffreader.api.exception.FanficScrapeException;
 import com.ffreader.api.repository.ChapterRepository;
 import com.ffreader.api.repository.FanficRepository;
+import com.ffreader.api.service.audio.AudioService;
 import com.ffreader.api.service.pdf.PdfGeneratorService;
+import com.ffreader.api.service.queue.ScrapeQueue;
+import com.ffreader.api.service.queue.Stage;
 import com.ffreader.api.service.scraper.Browsers;
 import com.ffreader.api.service.scraper.FanficScraperService;
 import com.ffreader.api.service.scraper.FanficUrl;
+import com.ffreader.api.service.scraper.FirstPage;
 import com.ffreader.api.service.scraper.ScrapedChapter;
-import com.ffreader.api.service.scraper.ScrapedFanficInfo;
 import com.ffreader.api.service.scraper.WebDriverFactory;
-import com.ffreader.api.service.audio.AudioService;
 import com.ffreader.api.service.translation.TranslationService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -32,17 +34,26 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
- * Runs the whole "scrape -> persist chapters -> render PDF" pipeline for one
- * fanfic on a background thread (see AsyncConfig#fanficTaskExecutor), so
- * several stories can be parsed in parallel while the REST API stays responsive.
+ * Loads a story in two jobs on the {@link ScrapeQueue}:
+ * <ol>
+ *   <li>{@link Stage#METADATA}: the story's first page, which has its details, its chapter count
+ *       and the text of chapter 1;</li>
+ *   <li>{@link Stage#CONTENT}: every other chapter that isn't stored yet, then the PDF.</li>
+ * </ol>
+ * The queue runs every waiting story's first job before any second job, so a whole library shows
+ * its titles, descriptions and tags long before all of its chapters are in. The story stays
+ * reserved from the moment it is queued until its chapters are loaded.
  */
 @Slf4j
 @Service
 public class FanficParsingService {
 
     private static final int MAX_PARSE_RETRIES = 10;
+    private static final int MAX_DETAILS_ATTEMPTS = 3;
+    private static final long MAX_RETRY_DELAY_MS = 30_000;
 
     private final FanficRepository fanficRepository;
     private final ChapterRepository chapterRepository;
@@ -55,6 +66,8 @@ public class FanficParsingService {
     private final AudioService audioService;
     private final LibraryDefaultsService libraryDefaultsService;
     private final JobHistory jobHistory;
+    private final ScrapeQueue scrapeQueue;
+    private final long retryDelayMs;
 
     public FanficParsingService(FanficRepository fanficRepository,
                                 ChapterRepository chapterRepository,
@@ -66,7 +79,9 @@ public class FanficParsingService {
                                 TranslationService translationService,
                                 AudioService audioService,
                                 LibraryDefaultsService libraryDefaultsService,
-                                JobHistory jobHistory) {
+                                JobHistory jobHistory,
+                                ScrapeQueue scrapeQueue,
+                                FfreaderProperties properties) {
         this.libraryDefaultsService = libraryDefaultsService;
         this.jobHistory = jobHistory;
         this.fanficRepository = fanficRepository;
@@ -78,6 +93,8 @@ public class FanficParsingService {
         this.jobRegistry = jobRegistry;
         this.translationService = translationService;
         this.audioService = audioService;
+        this.scrapeQueue = scrapeQueue;
+        this.retryDelayMs = properties.scraper() != null ? properties.scraper().retryDelayMsOrDefault() : 2000;
     }
 
     /**
@@ -94,26 +111,227 @@ public class FanficParsingService {
         jobRegistry.releaseStory(fanficId);
     }
 
-    /** Loads the whole story from scratch. */
-    @Async("fanficTaskExecutor")
+    /** Queues loading the whole story from scratch. The caller holds the story's reservation. */
     public void parseAsync(UUID fanficId) {
-        run(fanficId, ParseMode.FULL);
+        parseAsync(fanficId, ParseMode.FULL);
     }
 
-    @Async("fanficTaskExecutor")
+    /** Queues a load: first the story's details, then its chapters. The caller holds the story's reservation. */
     public void parseAsync(UUID fanficId, ParseMode mode) {
-        run(fanficId, mode);
+        scrapeQueue.submit(Stage.METADATA, () -> loadDetails(fanficId, mode));
     }
 
-    private void run(UUID fanficId, ParseMode mode) {
+    /**
+     * Queues the rest of a load a restart cut short. A story whose details were already read goes
+     * straight to its chapters; the others start with their details. The caller holds the reservation.
+     */
+    public void resumeAsync(Fanfic fanfic) {
+        boolean detailsKnown = fanfic.getTitle() != null && fanfic.getChaptersCount() != null
+                && fanfic.getChaptersCount() > 0;
+        if (!detailsKnown) {
+            parseAsync(fanfic.getId(), ParseMode.MISSING);
+            return;
+        }
+        UUID fanficId = fanfic.getId();
+        scrapeQueue.submit(Stage.CONTENT, () -> loadChapters(fanficId, null));
+    }
+
+    // ---- stage 1: the story's details ------------------------------------
+
+    private void loadDetails(UUID fanficId, ParseMode mode) {
+        JobType next = null;
+        try {
+            next = readDetails(fanficId, mode);
+        } finally {
+            if (next == null) {
+                release(fanficId);
+            }
+        }
+        if (next == null) {
+            afterJob(fanficId);
+            return;
+        }
+        JobType type = next;
+        scrapeQueue.submit(Stage.CONTENT, () -> loadChapters(fanficId, type));
+    }
+
+    /** @return the kind of load its chapters job records, or null if the job ended here */
+    private JobType readDetails(UUID fanficId, ParseMode mode) {
+        Fanfic fanfic = fanficRepository.findById(fanficId).orElse(null);
+        if (fanfic == null) {
+            log.warn("Fanfic {} disappeared before parsing could start", fanficId);
+            return null;
+        }
+        JobType type = typeOf(fanfic, mode);
+        markStatus(fanfic, FanficStatus.PARSING, null);
+        String previousPdfPath = fanfic.getPdfPath();
+        try {
+            if (mode == ParseMode.FULL) {
+                clearPreviousResults(fanfic);
+                previousPdfPath = null;
+            }
+            FanficUrl url = FanficUrl.parse(fanfic.getSourceUrl());
+            FirstPage page = withRetries(MAX_DETAILS_ATTEMPTS, "the first page of fanfic " + fanficId,
+                    () -> Browsers.withDriver(webDriverFactory, driver -> scraperService.fetchFirstPage(driver, url)));
+
+            FanficMetadata.applyAll(fanfic, page.info());
+            int chapterCount = page.info().chaptersCount() != null ? page.info().chaptersCount() : 1;
+            if (chapterCount < 1) {
+                throw new FanficScrapeException("The story page reported no chapters");
+            }
+            fanfic.setChaptersCount(chapterCount);
+
+            List<Chapter> stored = new ArrayList<>(chapterRepository.findByFanficIdOrderByChapterNumberAsc(fanficId));
+            removeChaptersBeyond(stored, chapterCount);
+            ScrapedChapter first = page.firstChapter();
+            if (first != null && !chapterNumbers(stored).contains(1)) {
+                // The first page shows chapter 1, so it needn't be loaded again.
+                stored.add(saveChapter(fanfic, UUID.randomUUID(), 1, first.rawHtml()));
+            }
+            fanfic.setLoadedChaptersCount(stored.isEmpty() ? null : stored.size());
+            // Waits for its chapters, behind the details of every story queued before them.
+            markStatus(fanfic, FanficStatus.PENDING, null);
+            return type;
+        } catch (Exception e) {
+            log.error("Failed to read the details of fanfic {}", fanficId, e);
+            UUID runId = jobHistory.start(type, fanfic, null);
+            // A load from scratch has just thrown the old chapters away; an update keeps them in its PDF.
+            List<Chapter> stored = mode == ParseMode.FULL
+                    ? new ArrayList<>()
+                    : new ArrayList<>(chapterRepository.findByFanficIdOrderByChapterNumberAsc(fanficId));
+            int chapterCount = fanfic.getChaptersCount() != null ? fanfic.getChaptersCount() : 0;
+            finishLoad(fanfic, stored, chapterCount, true, e.getMessage(), previousPdfPath);
+            finishRun(runId, fanficId);
+            return null;
+        }
+    }
+
+    private static JobType typeOf(Fanfic fanfic, ParseMode mode) {
+        boolean firstLoad = fanfic.getChaptersCount() == null && fanfic.getLoadedChaptersCount() == null;
+        return mode == ParseMode.MISSING ? JobType.UPDATE : firstLoad ? JobType.LOAD : JobType.RELOAD;
+    }
+
+    // ---- stage 2: the chapters and the PDF -------------------------------
+
+    /** @param type the kind of load to record; null works it out from what the story has */
+    private void loadChapters(UUID fanficId, JobType type) {
         UUID runId = null;
         try {
-            runId = startRun(fanficId, mode);
-            parse(fanficId, mode);
+            Fanfic fanfic = fanficRepository.findById(fanficId).orElse(null);
+            if (fanfic == null) {
+                log.warn("Fanfic {} disappeared before its chapters could load", fanficId);
+                return;
+            }
+            if (type == null) {
+                boolean hasChapters = fanfic.getLoadedChaptersCount() != null && fanfic.getLoadedChaptersCount() > 0;
+                type = hasChapters ? JobType.UPDATE : JobType.LOAD;
+            }
+            runId = jobHistory.start(type, fanfic, null);
+            fetchChapters(fanfic);
         } finally {
             finishRun(runId, fanficId);
             release(fanficId);
         }
+        afterJob(fanficId);
+    }
+
+    private void fetchChapters(Fanfic fanfic) {
+        UUID fanficId = fanfic.getId();
+        markStatus(fanfic, FanficStatus.PARSING, null);
+        int chapterCount = fanfic.getChaptersCount() != null && fanfic.getChaptersCount() > 0
+                ? fanfic.getChaptersCount()
+                : 1;
+        List<Chapter> chapters = new ArrayList<>();
+        boolean parsingFailed = false;
+        String errorMessage = null;
+        try {
+            chapters.addAll(chapterRepository.findByFanficIdOrderByChapterNumberAsc(fanficId));
+            // Past the end the story has now; the details job deleted those.
+            int last = chapterCount;
+            chapters.removeIf(c -> c.getChapterNumber() != null && c.getChapterNumber() > last);
+            FanficUrl url = FanficUrl.parse(fanfic.getSourceUrl());
+            UUID extractionRunId = UUID.randomUUID();
+            Set<Integer> loaded = chapterNumbers(chapters);
+            for (int chapterNumber = 1; chapterNumber <= chapterCount; chapterNumber++) {
+                if (loaded.contains(chapterNumber)) {
+                    continue;
+                }
+                // Stories added meanwhile get their details read before this one goes on.
+                scrapeQueue.runEarlierWork(Stage.CONTENT);
+                chapters.add(loadChapter(fanfic, url, extractionRunId, chapterNumber));
+                // Lets the UI show how far the job has got.
+                fanfic.setLoadedChaptersCount(chapters.size());
+                fanficRepository.save(fanfic);
+            }
+            log.info("Successfully parsed fanfic {} ({} chapters)", fanfic.getExternalId(), chapterCount);
+        } catch (Exception e) {
+            log.error("Failed to parse fanfic {}", fanficId, e);
+            parsingFailed = true;
+            errorMessage = e.getMessage();
+        }
+        finishLoad(fanfic, chapters, chapterCount, parsingFailed, errorMessage, fanfic.getPdfPath());
+    }
+
+    /** Tries one chapter up to MAX_PARSE_RETRIES times, waiting longer after each failure, before giving up on the job. */
+    private Chapter loadChapter(Fanfic fanfic, FanficUrl url, UUID extractionRunId, int chapterNumber) {
+        try {
+            return withRetries(MAX_PARSE_RETRIES, "chapter " + chapterNumber + " of fanfic " + fanfic.getId(), () -> {
+                ScrapedChapter scraped = Browsers.withDriver(webDriverFactory, driver ->
+                        scraperService.fetchChapterContent(driver, url, chapterNumber));
+                return saveChapter(fanfic, extractionRunId, chapterNumber, scraped.rawHtml());
+            });
+        } catch (RuntimeException e) {
+            throw new RuntimeException(String.format("Aborting: failed to parse chapter %d after %d attempts",
+                    chapterNumber, MAX_PARSE_RETRIES), e);
+        }
+    }
+
+    private Chapter saveChapter(Fanfic fanfic, UUID extractionRunId, int chapterNumber, String rawHtml) {
+        String fileName = extractionFileService.writeChapter(extractionRunId, fanfic.getTitle(), chapterNumber, rawHtml);
+        Chapter chapter = new Chapter();
+        chapter.setFanfic(fanfic);
+        chapter.setChapterNumber(chapterNumber);
+        chapter.setRawHtml(rawHtml);
+        chapter.setExtractionFileName(fileName);
+        return chapterRepository.save(chapter);
+    }
+
+    /** Builds the PDF from whatever chapters were loaded, and sets the story's final status. */
+    private void finishLoad(Fanfic fanfic, List<Chapter> chapters, int chapterCount, boolean parsingFailed,
+                            String errorMessage, String previousPdfPath) {
+        if (chapters.isEmpty()) {
+            // Total failure (no chapters loaded at all)
+            markStatus(fanfic, FanficStatus.FAILED, errorMessage);
+            return;
+        }
+        chapters.sort(Comparator.comparing(Chapter::getChapterNumber));
+        boolean pdfFailed = false;
+        try {
+            String pdfPath = pdfGeneratorService.generate(fanfic, chapters);
+            fanfic.setPdfPath(pdfPath);
+            if (previousPdfPath != null && !previousPdfPath.equals(pdfPath)) {
+                // The title changed, so the PDF got a new name.
+                deleteQuietly(previousPdfPath);
+            }
+        } catch (Exception pdfEx) {
+            log.error("Failed to generate PDF for fanfic {}", fanfic.getId(), pdfEx);
+            pdfFailed = true;
+            errorMessage = errorMessage == null ? pdfEx.getMessage() : errorMessage + "; PDF Error: " + pdfEx.getMessage();
+        }
+
+        fanfic.setLoadedChaptersCount(chapters.size());
+
+        boolean complete = chapterCount > 0 && chapterNumbers(chapters).containsAll(range(chapterCount));
+        FanficStatus finalStatus = (!parsingFailed && !pdfFailed && complete)
+                ? FanficStatus.PARSED
+                : FanficStatus.PARSED_PARTIALLY;
+        markStatus(fanfic, finalStatus, errorMessage);
+    }
+
+    // ---- after the load --------------------------------------------------
+
+    /** Starts what waits for the story: its translations, audiobooks, and the library's defaults. */
+    private void afterJob(UUID fanficId) {
         // Translations wait while the story's own job runs; this picks up queued and outdated ones.
         try {
             translationService.resumeForStory(fanficId);
@@ -132,16 +350,6 @@ public class FanficParsingService {
         } catch (Exception e) {
             log.warn("Could not apply the library's defaults to fanfic {}: {}", fanficId, e.getMessage());
         }
-    }
-
-    private UUID startRun(UUID fanficId, ParseMode mode) {
-        Fanfic fanfic = fanficRepository.findById(fanficId).orElse(null);
-        if (fanfic == null) {
-            return null;
-        }
-        boolean firstLoad = fanfic.getChaptersCount() == null && fanfic.getLoadedChaptersCount() == null;
-        JobType type = mode == ParseMode.MISSING ? JobType.UPDATE : firstLoad ? JobType.LOAD : JobType.RELOAD;
-        return jobHistory.start(type, fanfic, null);
     }
 
     /** The story's final status says how the job went. */
@@ -168,118 +376,37 @@ public class FanficParsingService {
                 fanfic.getLoadedChaptersCount(), fanfic.getChaptersCount(), message));
     }
 
-    private void parse(UUID fanficId, ParseMode mode) {
-        Fanfic fanfic = fanficRepository.findById(fanficId).orElse(null);
-        if (fanfic == null) {
-            log.warn("Fanfic {} disappeared before parsing could start", fanficId);
-            return;
-        }
+    // ---- helpers ---------------------------------------------------------
 
-        markStatus(fanfic, FanficStatus.PARSING, null);
-        List<Chapter> chapters = new ArrayList<>();
-        int chapterCount = fanfic.getChaptersCount() != null ? fanfic.getChaptersCount() : 0;
-        String previousPdfPath = fanfic.getPdfPath();
-
-        boolean parsingFailed = false;
-        String errorMessage = null;
-
-        try {
-            if (mode == ParseMode.FULL) {
-                clearPreviousResults(fanfic);
-                previousPdfPath = null;
-            } else {
-                chapters.addAll(chapterRepository.findByFanficIdOrderByChapterNumberAsc(fanficId));
-            }
-
-            FanficUrl url = FanficUrl.parse(fanfic.getSourceUrl());
-
-            // Step 1: story metadata (rating, description, chapter count, etc.)
-            ScrapedFanficInfo info = Browsers.withDriver(webDriverFactory, driver -> scraperService.fetchInfo(driver, url));
-            FanficMetadata.applyAll(fanfic, info);
-            fanficRepository.save(fanfic);
-
-            chapterCount = info.chaptersCount() != null ? info.chaptersCount() : 1;
-            if (chapterCount < 1) {
-                throw new FanficScrapeException("The story page reported no chapters");
-            }
-            removeChaptersBeyond(chapters, chapterCount);
-
-            // Step 2: fetch every chapter not stored yet, saving each to an extraction file and a DB row
-            UUID extractionRunId = UUID.randomUUID();
-            Set<Integer> loaded = chapterNumbers(chapters);
-            for (int chapterNumber = 1; chapterNumber <= chapterCount; chapterNumber++) {
-                if (loaded.contains(chapterNumber)) {
-                    continue;
+    /**
+     * Runs the work until it succeeds or has failed maxAttempts times, waiting between attempts:
+     * retryDelayMs, then twice as long each time, up to 30 seconds. A failed page usually means the
+     * site is slow or rate-limiting, and trying again at once rarely helps.
+     */
+    private <T> T withRetries(int maxAttempts, String what, Supplier<T> work) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return work.get();
+            } catch (RuntimeException e) {
+                log.warn("Could not load {} (attempt {}/{}): {}", what, attempt, maxAttempts, e.getMessage());
+                if (attempt >= maxAttempts) {
+                    throw e;
                 }
-                chapters.add(loadChapter(fanfic, url, extractionRunId, info.title(), chapterNumber));
-                // Lets the UI show how far the job has got.
-                fanfic.setLoadedChaptersCount(chapters.size());
-                fanficRepository.save(fanfic);
-            }
-
-            log.info("Successfully parsed fanfic {} ({} chapters)", fanfic.getExternalId(), chapterCount);
-
-        } catch (Exception e) {
-            log.error("Failed to parse fanfic {}", fanficId, e);
-            parsingFailed = true;
-            errorMessage = e.getMessage();
-        } finally {
-            // Step 3: turn the extracted chapters into one clean, readable PDF
-            if (!chapters.isEmpty()) {
-                chapters.sort(Comparator.comparing(Chapter::getChapterNumber));
-                boolean pdfFailed = false;
-                try {
-                    String pdfPath = pdfGeneratorService.generate(fanfic, chapters);
-                    fanfic.setPdfPath(pdfPath);
-                    if (previousPdfPath != null && !previousPdfPath.equals(pdfPath)) {
-                        // The title changed, so the PDF got a new name.
-                        deleteQuietly(previousPdfPath);
-                    }
-                } catch (Exception pdfEx) {
-                    log.error("Failed to generate PDF for fanfic {}", fanficId, pdfEx);
-                    pdfFailed = true;
-                    errorMessage = errorMessage == null ? pdfEx.getMessage() : errorMessage + "; PDF Error: " + pdfEx.getMessage();
-                }
-
-                fanfic.setLoadedChaptersCount(chapters.size());
-
-                boolean complete = chapterNumbers(chapters).containsAll(range(chapterCount));
-                FanficStatus finalStatus = (!parsingFailed && !pdfFailed && complete)
-                        ? FanficStatus.PARSED
-                        : FanficStatus.PARSED_PARTIALLY;
-
-                markStatus(fanfic, finalStatus, errorMessage);
-            } else {
-                // Total failure (no chapters loaded at all)
-                markStatus(fanfic, FanficStatus.FAILED, errorMessage);
+                pause(attempt);
             }
         }
     }
 
-    /** Tries one chapter up to MAX_PARSE_RETRIES times in a row before giving up on the job. */
-    private Chapter loadChapter(Fanfic fanfic, FanficUrl url, UUID extractionRunId, String storyName, int chapterNumber) {
-        for (int attempt = 1; ; attempt++) {
-            try {
-                ScrapedChapter scraped = Browsers.withDriver(webDriverFactory, driver ->
-                        scraperService.fetchChapterContent(driver, url, chapterNumber));
-
-                String fileName = extractionFileService.writeChapter(
-                        extractionRunId, storyName, chapterNumber, scraped.rawHtml());
-
-                Chapter chapter = new Chapter();
-                chapter.setFanfic(fanfic);
-                chapter.setChapterNumber(chapterNumber);
-                chapter.setRawHtml(scraped.rawHtml());
-                chapter.setExtractionFileName(fileName);
-                return chapterRepository.save(chapter);
-            } catch (Exception e) {
-                log.warn("Failed to parse chapter {} for fanfic {} (Attempt {}/{}). Error: {}",
-                        chapterNumber, fanfic.getId(), attempt, MAX_PARSE_RETRIES, e.getMessage());
-                if (attempt >= MAX_PARSE_RETRIES) {
-                    throw new RuntimeException(String.format("Aborting: failed to parse chapter %d after %d attempts",
-                            chapterNumber, MAX_PARSE_RETRIES), e);
-                }
-            }
+    private void pause(int failedAttempts) {
+        if (retryDelayMs <= 0) {
+            return;
+        }
+        long delay = Math.min(MAX_RETRY_DELAY_MS, retryDelayMs << Math.min(failedAttempts - 1, 10));
+        try {
+            Thread.sleep(delay);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting to retry", e);
         }
     }
 

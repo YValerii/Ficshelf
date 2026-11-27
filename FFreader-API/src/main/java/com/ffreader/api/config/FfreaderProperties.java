@@ -59,7 +59,36 @@ public record FfreaderProperties(Scraper scraper, Cors cors, Storage storage, Up
         }
     }
 
-    public record Scraper(boolean headless, int pageLoadTimeoutSeconds, int poolSize) {
+    /**
+     * @param headless               run Chrome without a window
+     * @param pageLoadTimeoutSeconds how long one page may take to load
+     * @param poolSize               stories loaded at the same time, each with its own browser
+     * @param pagesPerBrowser        pages a browser loads before it is restarted to free its memory
+     * @param retryDelayMs           wait before retrying a failed page; doubles on each further retry, up to 30 s
+     */
+    public record Scraper(boolean headless, int pageLoadTimeoutSeconds, int poolSize, int pagesPerBrowser,
+                          long retryDelayMs) {
+
+        @ConstructorBinding
+        public Scraper {
+        }
+
+        public Scraper(boolean headless, int pageLoadTimeoutSeconds, int poolSize) {
+            this(headless, pageLoadTimeoutSeconds, poolSize, 0, 0);
+        }
+
+        public int poolSizeOrDefault() {
+            return poolSize > 0 ? poolSize : 3;
+        }
+
+        public int pagesPerBrowserOrDefault() {
+            return pagesPerBrowser > 0 ? pagesPerBrowser : 50;
+        }
+
+        /** Negative turns the wait off, which tests use. */
+        public long retryDelayMsOrDefault() {
+            return retryDelayMs > 0 ? retryDelayMs : retryDelayMs < 0 ? 0 : 2000;
+        }
     }
 
     public record Cors(String allowedOrigins) {

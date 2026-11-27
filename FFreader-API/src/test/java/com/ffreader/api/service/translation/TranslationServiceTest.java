@@ -1,5 +1,6 @@
 package com.ffreader.api.service.translation;
 
+import com.ffreader.api.service.queue.JobQueue;
 import com.ffreader.api.config.FfreaderProperties;
 import com.ffreader.api.domain.Chapter;
 import com.ffreader.api.domain.ChapterTranslation;
@@ -107,7 +108,7 @@ class TranslationServiceTest {
         service = new TranslationService(translationRepository, chapterTranslationRepository, fanficRepository,
                 chapterRepository, jobRegistry, translator, new HtmlToTextConverter(), pdfGeneratorService,
                 executor, new FfreaderProperties(null, null, null, null, settings), audioService,
-                settingsService, readingPositionRepository, mock(JobHistory.class));
+                settingsService, readingPositionRepository, mock(JobHistory.class), new JobQueue(true));
     }
 
     @Test

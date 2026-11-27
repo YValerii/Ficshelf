@@ -28,6 +28,8 @@ import com.ffreader.api.service.audio.AudioService;
 import com.ffreader.api.service.audio.Narration;
 import com.ffreader.api.service.pdf.HtmlToTextConverter;
 import com.ffreader.api.service.pdf.PdfGeneratorService;
+import com.ffreader.api.service.queue.JobQueue;
+import com.ffreader.api.service.queue.Stage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -83,6 +85,7 @@ public class TranslationService {
     private final SettingsService settingsService;
     private final ReadingPositionRepository readingPositionRepository;
     private final JobHistory jobHistory;
+    private final JobQueue jobQueue;
     private volatile Availability availability;
 
     public TranslationService(TranslationRepository translationRepository,
@@ -98,8 +101,10 @@ public class TranslationService {
                               AudioService audioService,
                               SettingsService settingsService,
                               ReadingPositionRepository readingPositionRepository,
-                              JobHistory jobHistory) {
+                              JobHistory jobHistory,
+                              JobQueue jobQueue) {
         this.jobHistory = jobHistory;
+        this.jobQueue = jobQueue;
         this.audioService = audioService;
         this.settingsService = settingsService;
         this.readingPositionRepository = readingPositionRepository;
@@ -318,6 +323,7 @@ public class TranslationService {
             log.info("Fanfic {} is busy; the '{}' translation will start when it is free", fanficId, lang);
             return;
         }
+        jobQueue.enter(Stage.TRANSLATION);
         try {
             executor.execute(() -> {
                 try {
@@ -325,10 +331,12 @@ public class TranslationService {
                 } catch (Exception e) {
                     log.error("Translation {} failed unexpectedly", translationId, e);
                 } finally {
+                    jobQueue.leave(Stage.TRANSLATION);
                     jobRegistry.releaseTranslation(fanficId, lang);
                 }
             });
         } catch (RejectedExecutionException e) {
+            jobQueue.leave(Stage.TRANSLATION);
             jobRegistry.releaseTranslation(fanficId, lang);
             throw e;
         }
@@ -350,6 +358,8 @@ public class TranslationService {
         if (translation.getStatus() == TranslationStatus.CANCELLED) {
             return;
         }
+        // Stories being loaded go first; this stays queued until none is.
+        jobQueue.awaitTurn(Stage.TRANSLATION, () -> jobRegistry.isTranslationCancelRequested(fanficId, lang));
         if (jobRegistry.isTranslationCancelRequested(fanficId, lang)) {
             translation.setNarrateWhenDone(false);
             mark(translation, TranslationStatus.CANCELLED, null);
@@ -359,6 +369,8 @@ public class TranslationService {
         UUID runId = jobHistory.start(JobType.TRANSLATE, fanfic, lang);
 
         Runnable checkpoint = () -> {
+            // A story added meanwhile is loaded before this goes on.
+            jobQueue.awaitTurn(Stage.TRANSLATION, () -> jobRegistry.isTranslationCancelRequested(fanficId, lang));
             if (jobRegistry.isTranslationCancelRequested(fanficId, lang)) {
                 throw new JobCancelledException();
             }

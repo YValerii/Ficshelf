@@ -9,6 +9,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
 import { AddFanficFormComponent } from './components/add-fanfic-form/add-fanfic-form.component';
 import { AudioPlayerComponent } from './components/audio-player/audio-player.component';
+import { QueueIndicatorComponent } from './components/queue-indicator/queue-indicator.component';
 import { ReaderComponent } from './components/reader/reader.component';
 import { SettingsDialogComponent, SettingsDialogResult } from './components/settings-dialog/settings-dialog.component';
 import { I18nService, UI_LANGUAGES, UiLanguage } from './i18n/i18n.service';
@@ -28,6 +29,7 @@ import { ThemeService } from './services/theme.service';
     RouterOutlet,
     AddFanficFormComponent,
     AudioPlayerComponent,
+    QueueIndicatorComponent,
     ReaderComponent
   ],
   templateUrl: './app.component.html',

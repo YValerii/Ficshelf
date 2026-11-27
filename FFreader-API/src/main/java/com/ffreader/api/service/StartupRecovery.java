@@ -15,7 +15,8 @@ import java.util.List;
 
 /**
  * Jobs live in memory, so a restart leaves stories and translations stuck as queued or running.
- * This picks them up again: stories continue with their missing chapters instead of starting over.
+ * This picks them up again: stories continue where they stopped, with their details or their missing
+ * chapters, instead of starting over.
  */
 @Slf4j
 @Component
@@ -49,7 +50,7 @@ public class StartupRecovery {
         List<Fanfic> interrupted = fanficRepository.findByStatusIn(EnumSet.of(FanficStatus.PENDING, FanficStatus.PARSING));
         for (Fanfic fanfic : interrupted) {
             try {
-                fanficService.loadMissing(fanfic.getId());
+                fanficService.resume(fanfic.getId());
             } catch (Exception e) {
                 log.warn("Could not resume fanfic {}: {}", fanfic.getId(), e.getMessage());
             }

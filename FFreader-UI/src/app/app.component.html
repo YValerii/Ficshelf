@@ -4,12 +4,14 @@
   <div class="app-bar__inner">
     <a class="brand" routerLink="/" [attr.aria-label]="i18n.t('nav.library')">
       <span class="brand__mark"><mat-icon aria-hidden="true">auto_stories</mat-icon></span>
-      <span class="brand__name">FFreader</span>
+      <span class="brand__name">Ficshelf</span>
     </a>
 
     <app-add-fanfic-form class="app-bar__add" />
 
     <div class="app-bar__actions">
+      <app-queue-indicator />
+
       <button matButton type="button" class="lang-button"
               [matMenuTriggerFor]="languageMenu"
               [attr.aria-label]="i18n.t('app.language')"

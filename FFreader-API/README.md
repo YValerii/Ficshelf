@@ -1,4 +1,4 @@
-# FFreader-API
+# Ficshelf API (`FFreader-API`)
 
 See the [root README](../README.md) for the full guide, including tests and known limitations.
 
@@ -18,7 +18,8 @@ Spring Boot 4 / Java 25 service that:
 8. Exposes a paginated list endpoint for all loaded fanfics.
 9. Exposes a download endpoint for the generated PDF.
 10. Tracks status per fanfic: `PENDING -> PARSING -> PARSED` (or `PARSED_PARTIALLY` / `FAILED`).
-11. Parsing runs on a dedicated thread pool (`AsyncConfig`) so multiple fanfics parse in parallel.
+11. Loading runs on the scrape queue (`ScrapeQueue`): a few workers, each with one reused browser, read every
+    queued story's details before any chapters. Translations and narration wait for loading to finish (`JobQueue`).
 12. Delete endpoint removes the fanfic row, its chapters, extraction files and generated PDF.
 
 ## Requirements
@@ -47,5 +48,5 @@ docker compose up -d postgres # from the repository root; starts Postgres on loc
 ## Configuration
 
 See `src/main/resources/application.yml` — datasource credentials, Selenium headless mode,
-thread pool size, and storage directories for extraction `.txt` files and generated PDFs
+scrape workers, queue priorities, and storage directories for extraction `.txt` files and generated PDFs
 are all configurable there or via environment variables (e.g. `FFREADER_SCRAPER_POOLSIZE`).

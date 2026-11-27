@@ -11,8 +11,15 @@ public final class Browsers {
     private Browsers() {
     }
 
-    /** Runs one page load in its own browser, which is always closed afterwards. */
+    /**
+     * Runs one page load. On a thread with a {@link BrowserSession} bound, such as a scrape worker,
+     * the session's browser is reused; otherwise the load gets its own browser, closed afterwards.
+     */
     public static <T> T withDriver(WebDriverFactory factory, Function<WebDriver, T> work) {
+        BrowserSession session = BrowserSession.current();
+        if (session != null) {
+            return session.use(work);
+        }
         WebDriver driver = factory.newDriver();
         try {
             return work.apply(driver);

@@ -9,7 +9,11 @@ import com.ffreader.api.exception.FanficScrapeException;
 import com.ffreader.api.repository.ChapterRepository;
 import com.ffreader.api.repository.FanficRepository;
 import com.ffreader.api.service.pdf.PdfGeneratorService;
+import com.ffreader.api.config.FfreaderProperties;
+import com.ffreader.api.service.queue.JobQueue;
+import com.ffreader.api.service.queue.ScrapeQueue;
 import com.ffreader.api.service.scraper.FanficScraperService;
+import com.ffreader.api.service.scraper.FirstPage;
 import com.ffreader.api.service.scraper.ScrapedChapter;
 import com.ffreader.api.service.scraper.ScrapedFanficInfo;
 import com.ffreader.api.service.scraper.WebDriverFactory;
@@ -91,12 +95,13 @@ class FanficParsingServiceTest {
 
         service = new FanficParsingService(fanficRepository, chapterRepository, scraperService,
                 webDriverFactory, extractionFileService, pdfGeneratorService, new JobRegistry(), translationService, audioService,
-                libraryDefaultsService, jobHistory);
+                libraryDefaultsService, jobHistory, ScrapeQueue.inline(new JobQueue(true)),
+                new FfreaderProperties(new FfreaderProperties.Scraper(true, 30, 1, 0, -1), null, null, null, null));
     }
 
     @Test
     void closesTheBrowserAfterEveryPageLoad() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(2));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>text</p>"));
 
@@ -110,7 +115,7 @@ class FanficParsingServiceTest {
     @Test
     void recordsAFirstLoadInTheHistory() {
         when(jobHistory.start(eq(JobType.LOAD), any(Fanfic.class), isNull())).thenReturn(runId);
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(2));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>text</p>"));
 
@@ -124,7 +129,7 @@ class FanficParsingServiceTest {
         fanfic.setChaptersCount(2);
         fanfic.setLoadedChaptersCount(2);
         when(jobHistory.start(eq(JobType.UPDATE), any(Fanfic.class), isNull())).thenReturn(runId);
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
 
         service.parseAsync(ID, ParseMode.MISSING);
 
@@ -136,7 +141,7 @@ class FanficParsingServiceTest {
 
     @Test
     void closesTheBrowserWhenAChapterAttemptFails() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(1));
         when(scraperService.fetchChapterContent(any(), any(), eq(1)))
                 .thenThrow(new FanficScrapeException("blocked"))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
@@ -149,19 +154,71 @@ class FanficParsingServiceTest {
     }
 
     @Test
-    void closesTheBrowserWhenMetadataCannotBeRead() {
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+    void takesChapterOneFromTheFirstPageInsteadOfLoadingItAgain() {
+        List<Chapter> stored = new ArrayList<>();
+        when(chapterRepository.save(any())).thenAnswer(call -> {
+            stored.add(call.getArgument(0));
+            return call.getArgument(0);
+        });
+        when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID)).thenAnswer(call -> List.copyOf(stored));
+        when(scraperService.fetchFirstPage(any(), any()))
+                .thenReturn(new FirstPage(info(2), new ScrapedChapter(1, "<p>one</p>")));
+        when(scraperService.fetchChapterContent(any(), any(), anyInt()))
+                .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>two</p>"));
 
         service.parseAsync(ID);
 
-        assertThat(drivers).hasSize(1);
-        verify(drivers.getFirst()).quit();
+        verify(scraperService, never()).fetchChapterContent(any(), any(), eq(1));
+        verify(scraperService).fetchChapterContent(any(), any(), eq(2));
+        assertThat(drivers).hasSize(2);
+        assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.PARSED);
+        assertThat(fanfic.getLoadedChaptersCount()).isEqualTo(2);
+    }
+
+    @Test
+    void resumingAStoryWhoseDetailsAreKnownGoesStraightToItsChapters() {
+        fanfic.setTitle("Story");
+        fanfic.setChaptersCount(2);
+        fanfic.setLoadedChaptersCount(1);
+        when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID)).thenReturn(List.of(storedChapter(1)));
+        when(scraperService.fetchChapterContent(any(), any(), anyInt()))
+                .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>two</p>"));
+        when(jobHistory.start(eq(JobType.UPDATE), any(Fanfic.class), isNull())).thenReturn(runId);
+
+        service.resumeAsync(fanfic);
+
+        verify(scraperService, never()).fetchFirstPage(any(), any());
+        verify(scraperService).fetchChapterContent(any(), any(), eq(2));
+        verify(jobHistory).finish(eq(runId), any(), eq(JobHistory.Result.of(JobOutcome.SUCCEEDED, 2, 2, null)));
+        assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.PARSED);
+    }
+
+    @Test
+    void resumingAStoryWithoutDetailsReadsThemFirst() {
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(1));
+        when(scraperService.fetchChapterContent(any(), any(), anyInt()))
+                .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
+
+        service.resumeAsync(fanfic);
+
+        verify(scraperService).fetchFirstPage(any(), any());
+        assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.PARSED);
+    }
+
+    @Test
+    void closesTheBrowserWhenMetadataCannotBeReadAndTriesThreeTimes() {
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+
+        service.parseAsync(ID);
+
+        assertThat(drivers).hasSize(3);
+        drivers.forEach(driver -> verify(driver).quit());
         assertThat(fanfic.getStatus()).isEqualTo(FanficStatus.FAILED);
     }
 
     @Test
     void keepsChaptersThatLoadedWhenALaterOneKeepsFailing() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(2));
         when(scraperService.fetchChapterContent(any(), any(), eq(1)))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
         when(scraperService.fetchChapterContent(any(), any(), eq(2)))
@@ -176,7 +233,7 @@ class FanficParsingServiceTest {
 
     @Test
     void releasesTheReservationWhenTheJobFinishes() {
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
         assertThat(service.tryReserve(ID)).isTrue();
         assertThat(service.tryReserve(ID)).isFalse();
 
@@ -187,7 +244,7 @@ class FanficParsingServiceTest {
 
     @Test
     void appliesTheLibraryDefaultsOnceTheStoryIsFree() {
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
         service.tryReserve(ID);
         doAnswer(call -> {
             // The story's own job is over, so the translations and audiobooks it starts can run.
@@ -203,7 +260,7 @@ class FanficParsingServiceTest {
 
     @Test
     void aFailureToApplyTheDefaultsDoesNotFailTheJob() {
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
         doThrow(new IllegalStateException("db down")).when(libraryDefaultsService).onStoryLoaded(ID);
         service.tryReserve(ID);
 
@@ -248,7 +305,7 @@ class FanficParsingServiceTest {
             statuses.add(call.<Fanfic>getArgument(0).getStatus());
             return call.getArgument(0);
         });
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(1));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
 
@@ -261,8 +318,8 @@ class FanficParsingServiceTest {
     @Test
     void copiesScrapedMetadataAndThePdfPathOntoTheStory() {
         Instant published = Instant.ofEpochSecond(1_000);
-        when(scraperService.fetchInfo(any(), any())).thenReturn(new ScrapedFanficInfo(
-                "999", "Title", "Desc", "M", "French", "Drama", "C., D.", 1, 10, 20, 30, 40, published));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(new FirstPage(new ScrapedFanficInfo(
+                "999", "Title", "Desc", "M", "French", "Drama", "C., D.", 1, 10, 20, 30, 40, published), null));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
 
@@ -289,8 +346,8 @@ class FanficParsingServiceTest {
     @Test
     void keepsTheExistingExternalIdWhenThePageHasNone() {
         fanfic.setExternalId("123");
-        when(scraperService.fetchInfo(any(), any())).thenReturn(new ScrapedFanficInfo(
-                null, "Title", "", null, null, null, null, 1, null, null, null, null, null));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(new FirstPage(new ScrapedFanficInfo(
+                null, "Title", "", null, null, null, null, 1, null, null, null, null, null), null));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
 
@@ -301,8 +358,8 @@ class FanficParsingServiceTest {
 
     @Test
     void treatsAnUnknownChapterCountAsOneChapter() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(new ScrapedFanficInfo(
-                "123", "Title", "", null, null, null, null, null, null, null, null, null, null));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(new FirstPage(new ScrapedFanficInfo(
+                "123", "Title", "", null, null, null, null, null, null, null, null, null, null), null));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
 
@@ -314,7 +371,7 @@ class FanficParsingServiceTest {
 
     @Test
     void savesEveryChapterInOrderUnderOneExtractionRun() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(2));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>ch" + call.getArgument(2) + "</p>"));
         when(extractionFileService.writeChapter(any(), any(), anyInt(), any()))
@@ -340,7 +397,7 @@ class FanficParsingServiceTest {
 
     @Test
     void givesUpOnAChapterAfterTenAttemptsAndReportsWhy() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(3));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(3));
         when(scraperService.fetchChapterContent(any(), any(), eq(1)))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
         when(scraperService.fetchChapterContent(any(), any(), eq(2)))
@@ -355,7 +412,7 @@ class FanficParsingServiceTest {
 
     @Test
     void theRetryLimitCountsConsecutiveFailuresPerChapter() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(2));
         Map<Integer, Integer> attempts = new HashMap<>();
         when(scraperService.fetchChapterContent(any(), any(), anyInt())).thenAnswer(call -> {
             int chapter = call.getArgument(2);
@@ -373,7 +430,7 @@ class FanficParsingServiceTest {
 
     @Test
     void retriesAChapterWhenWritingItsFileFails() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(1));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
         when(extractionFileService.writeChapter(any(), any(), anyInt(), any()))
@@ -388,7 +445,7 @@ class FanficParsingServiceTest {
 
     @Test
     void failsWithTheScraperMessageWhenNothingLoaded() {
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
 
         service.parseAsync(ID);
 
@@ -424,7 +481,7 @@ class FanficParsingServiceTest {
             doThrow(new IllegalStateException("already gone")).when(driver).quit();
             return driver;
         });
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(1));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
 
@@ -441,7 +498,7 @@ class FanficParsingServiceTest {
         Chapter previous = new Chapter();
         previous.setExtractionFileName("old.txt");
         when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID)).thenReturn(List.of(previous));
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
 
         service.parseAsync(ID);
 
@@ -466,7 +523,7 @@ class FanficParsingServiceTest {
 
     @Test
     void combinesScrapeAndPdfErrors() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(2));
         when(scraperService.fetchChapterContent(any(), any(), eq(1)))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
         when(scraperService.fetchChapterContent(any(), any(), eq(2)))
@@ -482,7 +539,7 @@ class FanficParsingServiceTest {
 
     @Test
     void reportsAPdfFailureOnAFullyScrapedStory() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(1));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
         when(pdfGeneratorService.generate(any(), any())).thenThrow(new FanficScrapeException("no disk"));
@@ -497,7 +554,7 @@ class FanficParsingServiceTest {
 
     @Test
     void explainsTheFailureWhenThePageReportsNoChapters() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(0));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(0));
 
         service.parseAsync(ID);
 
@@ -511,7 +568,7 @@ class FanficParsingServiceTest {
     void loadMissingFetchesOnlyChaptersNotStoredYet() {
         when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID))
                 .thenReturn(List.of(storedChapter(1), storedChapter(2)));
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(4));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(4));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>new</p>"));
 
@@ -531,7 +588,7 @@ class FanficParsingServiceTest {
     void loadMissingFillsGapsLeftByAnEarlierFailure() {
         when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID))
                 .thenReturn(List.of(storedChapter(1), storedChapter(3)));
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(3));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(3));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>new</p>"));
 
@@ -550,7 +607,7 @@ class FanficParsingServiceTest {
         fanfic.setChaptersCount(2);
         when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID))
                 .thenReturn(List.of(storedChapter(1), storedChapter(2)));
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
 
         service.parseAsync(ID, ParseMode.MISSING);
 
@@ -565,7 +622,7 @@ class FanficParsingServiceTest {
         Chapter removed = storedChapter(3);
         when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID))
                 .thenReturn(List.of(storedChapter(1), storedChapter(2), removed));
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(2));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(2));
 
         service.parseAsync(ID, ParseMode.MISSING);
 
@@ -580,7 +637,7 @@ class FanficParsingServiceTest {
         Path oldPdf = Files.createFile(dir.resolve("Old title.pdf"));
         fanfic.setPdfPath(oldPdf.toString());
         when(chapterRepository.findByFanficIdOrderByChapterNumberAsc(ID)).thenReturn(List.of(storedChapter(1)));
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(1));
         when(pdfGeneratorService.generate(any(), any())).thenReturn(dir.resolve("New title.pdf").toString());
 
         service.parseAsync(ID, ParseMode.MISSING);
@@ -591,7 +648,7 @@ class FanficParsingServiceTest {
 
     @Test
     void reloadingFromScratchResetsTheTranslations() {
-        when(scraperService.fetchInfo(any(), any())).thenThrow(new FanficScrapeException("blocked"));
+        when(scraperService.fetchFirstPage(any(), any())).thenThrow(new FanficScrapeException("blocked"));
 
         service.parseAsync(ID, ParseMode.FULL);
 
@@ -600,7 +657,7 @@ class FanficParsingServiceTest {
 
     @Test
     void resumesTranslationsOnceTheStoryIsFree() {
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(1));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(1));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenReturn(new ScrapedChapter(1, "<p>text</p>"));
         doAnswer(call -> {
@@ -624,7 +681,7 @@ class FanficParsingServiceTest {
             progress.add(call.<Fanfic>getArgument(0).getLoadedChaptersCount());
             return call.getArgument(0);
         });
-        when(scraperService.fetchInfo(any(), any())).thenReturn(info(3));
+        when(scraperService.fetchFirstPage(any(), any())).thenReturn(page(3));
         when(scraperService.fetchChapterContent(any(), any(), anyInt()))
                 .thenAnswer(call -> new ScrapedChapter(call.getArgument(2), "<p>text</p>"));
 
@@ -640,6 +697,11 @@ class FanficParsingServiceTest {
         chapter.setRawHtml("<p>stored " + number + "</p>");
         chapter.setExtractionFileName(number + ".txt");
         return chapter;
+    }
+
+    /** The first page, without chapter 1's text, so chapter 1 loads like the others. */
+    private FirstPage page(int chapters) {
+        return new FirstPage(info(chapters), null);
     }
 
     private ScrapedFanficInfo info(int chapters) {

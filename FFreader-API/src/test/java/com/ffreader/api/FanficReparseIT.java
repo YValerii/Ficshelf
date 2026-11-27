@@ -12,6 +12,7 @@ import com.ffreader.api.service.SettingsService;
 import com.ffreader.api.service.FanficParsingService;
 import com.ffreader.api.service.FanficService;
 import com.ffreader.api.service.scraper.FanficScraperService;
+import com.ffreader.api.service.scraper.FirstPage;
 import com.ffreader.api.service.scraper.ScrapedChapter;
 import com.ffreader.api.service.scraper.ScrapedFanficInfo;
 import com.ffreader.api.service.scraper.WebDriverFactory;
@@ -84,6 +85,7 @@ class FanficReparseIT {
         // Scenarios start without the library's defaults; the one about them turns them on.
         registry.add("ffreader.defaults.translate-languages", () -> "");
         registry.add("ffreader.defaults.narrate", () -> "false");
+        registry.add("ffreader.scraper.retry-delay-ms", () -> "-1");
     }
 
     @MockitoBean WebDriverFactory webDriverFactory;
@@ -117,6 +119,13 @@ class FanficReparseIT {
                 storyId, "Part 1: Заголовок", "Description", "T", "English", "Romance", "A., B.",
                 2, 1000, 1, 2, 3, null));
         chapterText("first");
+        firstPageFromInfo();
+    }
+
+    /** Loading reads the first page through fetchFirstPage; scenarios stub fetchInfo for both. */
+    private void firstPageFromInfo() {
+        when(scraperService.fetchFirstPage(any(), any())).thenAnswer(call -> new FirstPage(
+                scraperService.fetchInfo(call.getArgument(0), call.getArgument(1)), null));
     }
 
     @AfterEach
@@ -173,6 +182,7 @@ class FanficReparseIT {
 
         String storyId = fanficService.get(createdId).getExternalId();
         reset(scraperService);
+        firstPageFromInfo();
         when(scraperService.fetchInfo(any(), any())).thenReturn(new ScrapedFanficInfo(
                 storyId, "Part 1: Заголовок", "Description", "T", "English", "Romance", "A., B.",
                 2, 1000, 1, 2, 3, null));

@@ -8,6 +8,9 @@ import com.ffreader.api.domain.JobType;
 import com.ffreader.api.exception.FanficBusyException;
 import com.ffreader.api.exception.FanficNotFoundException;
 import com.ffreader.api.repository.FanficRepository;
+import com.ffreader.api.service.queue.JobQueue;
+import com.ffreader.api.service.queue.Stage;
+import com.ffreader.api.service.scraper.BrowserSession;
 import com.ffreader.api.service.scraper.Browsers;
 import com.ffreader.api.service.scraper.FanficScraperService;
 import com.ffreader.api.service.scraper.FanficUrl;
@@ -46,6 +49,8 @@ public class UpdateCheckService {
     private final boolean scheduledChecksEnabled;
     private final AtomicBoolean checkingAll = new AtomicBoolean();
     private final JobHistory jobHistory;
+    private final JobQueue jobQueue;
+    private final int pagesPerBrowser;
 
     /** What one check found; error is null when it worked. */
     record CheckResult(Fanfic fanfic, Integer known, Integer remote, String error) {
@@ -61,8 +66,11 @@ public class UpdateCheckService {
                               JobRegistry jobRegistry,
                               @Qualifier("updateCheckExecutor") Executor executor,
                               FfreaderProperties properties,
-                              JobHistory jobHistory) {
+                              JobHistory jobHistory,
+                              JobQueue jobQueue) {
         this.jobHistory = jobHistory;
+        this.jobQueue = jobQueue;
+        this.pagesPerBrowser = properties.scraper() != null ? properties.scraper().pagesPerBrowserOrDefault() : 50;
         this.fanficRepository = fanficRepository;
         this.scraperService = scraperService;
         this.webDriverFactory = webDriverFactory;
@@ -117,7 +125,15 @@ public class UpdateCheckService {
     @Scheduled(fixedDelayString = "${ffreader.updates.check-interval:PT6H}",
             initialDelayString = "${ffreader.updates.initial-delay:PT5M}")
     public void scheduledCheck() {
-        if (!scheduledChecksEnabled || !checkingAll.compareAndSet(false, true)) {
+        if (!scheduledChecksEnabled) {
+            return;
+        }
+        if (jobQueue.isScraping()) {
+            // Stories being loaded go first; the next round checks the library.
+            log.info("Skipping the scheduled check for new chapters while stories are being loaded");
+            return;
+        }
+        if (!checkingAll.compareAndSet(false, true)) {
             return;
         }
         try {
@@ -131,8 +147,25 @@ public class UpdateCheckService {
     /**
      * Stories that are busy are skipped; the next round picks them up. The history gets one entry
      * for the whole round: how many stories were checked, how many have new chapters, and which failed.
+     * One browser serves the whole round, and the round pauses while stories are being loaded.
      */
     void checkAll() {
+        BrowserSession session = new BrowserSession(webDriverFactory, pagesPerBrowser);
+        boolean bound = BrowserSession.current() == null;
+        if (bound) {
+            session.bind();
+        }
+        try {
+            checkEach();
+        } finally {
+            if (bound) {
+                BrowserSession.unbind();
+            }
+            session.close();
+        }
+    }
+
+    private void checkEach() {
         List<UUID> ids = fanficRepository.findByStatusIn(CHECKABLE).stream().map(Fanfic::getId).toList();
         UUID runId = jobHistory.start(JobType.CHECK_ALL, null, null, null);
         int checked = 0;
@@ -140,6 +173,7 @@ public class UpdateCheckService {
         List<String> failures = new ArrayList<>();
         try {
             for (UUID id : ids) {
+                jobQueue.awaitTurn(Stage.TRANSLATION, () -> false);
                 if (jobRegistry.tryReserveStory(id, JobRegistry.StoryJob.CHECK)) {
                     CheckResult result = checkReserved(id);
                     checked++;

@@ -329,6 +329,11 @@ export const en = {
   'nav.library': 'Library',
   'nav.history': 'Activity',
 
+  // Work queue in the app bar
+  'queue.label': { one: '{count} job in the queue', other: '{count} jobs in the queue' },
+  'queue.empty': 'Nothing in the queue',
+  'queue.breakdown': 'Story details: {metadata} · Chapters: {content} · Translations: {translation} · Audiobooks: {audio}',
+
   // Retrying failed jobs
   'list.retryFailed': { one: 'Retry {count} failed', other: 'Retry {count} failed' },
   'retry.title': 'Retry failed jobs',
