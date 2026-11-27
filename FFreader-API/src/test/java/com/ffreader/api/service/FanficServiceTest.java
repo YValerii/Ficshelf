@@ -440,4 +440,24 @@ class FanficServiceTest {
         assertThat(FanficService.splitGenres("Hurt/Comfort/Drama")).containsExactly("Hurt/Comfort", "Drama");
         assertThat(FanficService.splitGenres(null)).isEmpty();
     }
+
+    @Test
+    void facetsCountTheStoriesNotLoadedYet() {
+        Fanfic queued = story(FanficStatus.PENDING, null);
+        Fanfic failed = story(FanficStatus.FAILED, null);
+        Fanfic loaded = story(FanficStatus.PARSED, "a.pdf");
+        Fanfic updating = story(FanficStatus.PARSING, "b.pdf");
+        when(fanficRepository.findAll()).thenReturn(java.util.List.of(queued, failed, loaded, updating));
+
+        assertThat(service.facets().notLoaded()).isEqualTo(2);
+        assertThat(FanficFilter.isLoaded(updating)).isTrue();
+        assertThat(FanficFilter.isLoaded(queued)).isFalse();
+    }
+
+    private static Fanfic story(FanficStatus status, String pdfPath) {
+        Fanfic fanfic = new Fanfic();
+        fanfic.setStatus(status);
+        fanfic.setPdfPath(pdfPath);
+        return fanfic;
+    }
 }

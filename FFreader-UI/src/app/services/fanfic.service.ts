@@ -60,6 +60,9 @@ export class FanficService {
     if (filter.completed != null) {
       params = params.set('completed', filter.completed);
     }
+    if (filter.hideNotLoaded) {
+      params = params.set('loaded', true);
+    }
     const direction = filter.sort === 'title' ? 'asc' : 'desc';
     params = params.set('sort', `${filter.sort},${direction}`);
     return this.http.get<PageResponse<Fanfic>>(this.baseUrl, { params });

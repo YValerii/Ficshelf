@@ -164,7 +164,8 @@ class FanficControllerTest {
                         .param("pairing", "Daphne")
                         .param("minWords", "10000")
                         .param("completed", "true")
-                        .param("status", "PARSED"))
+                        .param("status", "PARSED")
+                        .param("loaded", "false"))
                 .andExpect(status().isOk());
 
         ArgumentCaptor<FanficFilter> filter = ArgumentCaptor.forClass(FanficFilter.class);
@@ -177,6 +178,7 @@ class FanficControllerTest {
         assertThat(filter.getValue().maxWords()).isNull();
         assertThat(filter.getValue().completed()).isTrue();
         assertThat(filter.getValue().status()).containsExactly(FanficStatus.PARSED);
+        assertThat(filter.getValue().loaded()).isFalse();
     }
 
     @Test

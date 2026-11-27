@@ -42,8 +42,58 @@
   list-style: none;
 }
 
-mat-paginator {
+// Above the list: only the range and the arrows.
+.paginator--top {
+  margin-bottom: 4px;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 16px;
   margin-top: 8px;
+
+  .paginator {
+    flex: 1 1 auto;
+  }
+}
+
+.page-jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.page-jump__input {
+  width: 64px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: var(--mat-sys-corner-small);
+  background: transparent;
+  color: var(--mat-sys-on-surface);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 1px;
+  }
+}
+
+.not-loaded-toggle {
+  font-size: 13px;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.not-loaded-toggle--on {
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
 }
 
 .message {

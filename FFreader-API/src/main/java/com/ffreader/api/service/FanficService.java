@@ -177,7 +177,11 @@ public class FanficService {
         Map<String, Long> languages = new HashMap<>();
         Map<String, Long> characters = new HashMap<>();
         Map<String, Long> pairings = new HashMap<>();
+        long notLoaded = 0;
         for (Fanfic f : fanficRepository.findAll()) {
+            if (!FanficFilter.isLoaded(f)) {
+                notLoaded++;
+            }
             count(categories, f.getCategory());
             count(fandoms, f.getFandom());
             count(ratings, f.getRating());
@@ -187,7 +191,7 @@ public class FanficService {
             Pairings.decode(f.getPairings()).forEach(p -> count(pairings, p));
         }
         return new FanficFacetsResponse(sorted(categories), sorted(fandoms), sorted(genres), sorted(ratings),
-                sorted(languages), sorted(characters), sorted(pairings));
+                sorted(languages), sorted(characters), sorted(pairings), notLoaded);
     }
 
     /** "Romance/Hurt/Comfort" is two genres; "Hurt/Comfort" is one of them. */

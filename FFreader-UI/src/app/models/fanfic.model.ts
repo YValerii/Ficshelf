@@ -187,6 +187,8 @@ export interface FanficFacets {
   languages: Facet[];
   characters: Facet[];
   pairings: Facet[];
+  /** Stories still waiting for their first load, or whose first load failed. */
+  notLoaded: number;
 }
 
 export type SizeFilter = 'short' | 'medium' | 'long' | 'epic';
@@ -213,6 +215,8 @@ export interface FanficFilter {
   hasPairing: boolean | null;
   size: SizeFilter | null;
   completed: boolean | null;
+  /** Leave out stories that aren't loaded yet: queued, loading for the first time, or failed. */
+  hideNotLoaded: boolean;
   sort: SortField;
 }
 
@@ -228,6 +232,7 @@ export const EMPTY_FILTER: FanficFilter = {
   hasPairing: null,
   size: null,
   completed: null,
+  hideNotLoaded: false,
   sort: 'createdAt'
 };
 
@@ -240,7 +245,8 @@ export function isFiltering(filter: FanficFilter): boolean {
     filter.pairing != null ||
     filter.hasPairing != null ||
     filter.size != null ||
-    filter.completed != null
+    filter.completed != null ||
+    filter.hideNotLoaded
   );
 }
 

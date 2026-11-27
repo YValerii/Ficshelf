@@ -1,9 +1,19 @@
-<section aria-labelledby="stories-heading" [attr.aria-busy]="loading()">
+<section #top aria-labelledby="stories-heading" [attr.aria-busy]="loading()">
   <div class="list-header">
     <div class="list-header__title">
       <h2 id="stories-heading">{{ i18n.t('list.title') }}</h2>
       @if (totalElements() > 0) {
         <span class="list-header__count">{{ countLabel() }}</span>
+      }
+      @if (notLoadedCount() > 0 || hideNotLoaded()) {
+        <button matButton type="button" class="not-loaded-toggle"
+                [class.not-loaded-toggle--on]="hideNotLoaded()"
+                [attr.aria-pressed]="hideNotLoaded()"
+                [matTooltip]="i18n.t(hideNotLoaded() ? 'list.notLoadedHiddenHint' : 'list.notLoadedHint')"
+                (click)="hideNotLoadedChange.emit(!hideNotLoaded())">
+          <mat-icon aria-hidden="true">{{ hideNotLoaded() ? 'visibility' : 'visibility_off' }}</mat-icon>
+          {{ i18n.t(hideNotLoaded() ? 'list.showNotLoaded' : 'list.hideNotLoaded', { count: notLoadedCount() }) }}
+        </button>
       }
     </div>
     @if (retryableCount() > 0) {
@@ -37,6 +47,17 @@
       </button>
     </div>
   } @else if (fanfics().length > 0) {
+    @if (pageCount() > 1) {
+      <mat-paginator class="paginator paginator--top"
+        [attr.aria-label]="i18n.t('list.paginationTop')"
+        [length]="totalElements()"
+        [pageIndex]="pageIndex()"
+        [pageSize]="pageSize()"
+        [hidePageSize]="true"
+        [showFirstLastButtons]="true"
+        (page)="changePage($event)" />
+    }
+
     <div class="list-progress">
       @if (loading()) {
         <mat-progress-bar mode="indeterminate" [attr.aria-label]="i18n.t('list.loading')" />
@@ -52,13 +73,26 @@
     </ul>
 
     @if (totalElements() > pageSizeOptions[0]) {
-      <mat-paginator
-        [attr.aria-label]="i18n.t('list.title')"
-        [length]="totalElements()"
-        [pageIndex]="pageIndex()"
-        [pageSize]="pageSize()"
-        [pageSizeOptions]="pageSizeOptions"
-        (page)="pageChange.emit($event)" />
+      <div class="pagination">
+        @if (pageCount() > 2) {
+          <label class="page-jump">
+            <span>{{ i18n.t('list.goToPage') }}</span>
+            <input #jump class="page-jump__input" type="number" inputmode="numeric"
+                   min="1" [max]="pageCount()" [value]="pageIndex() + 1"
+                   [attr.aria-label]="i18n.t('list.goToPageOf', { count: pageCount() })"
+                   (keydown.enter)="jumpTo(jump)" (change)="jumpTo(jump)">
+            <span class="page-jump__of">{{ i18n.t('list.ofPages', { count: pageCount() }) }}</span>
+          </label>
+        }
+        <mat-paginator class="paginator"
+          [attr.aria-label]="i18n.t('list.pagination')"
+          [length]="totalElements()"
+          [pageIndex]="pageIndex()"
+          [pageSize]="pageSize()"
+          [pageSizeOptions]="pageSizeOptions"
+          [showFirstLastButtons]="true"
+          (page)="changePage($event)" />
+      </div>
     }
   } @else if (loading()) {
     <div class="list" aria-hidden="true">

@@ -29,6 +29,8 @@ import java.util.Locale;
  * @param maxWords   largest story, in words
  * @param completed  true for finished stories, false for ones still in progress
  * @param status     the library's own load status
+ * @param loaded     true for stories that finished loading at least once, so they can be read; false for
+ *                   the ones still waiting for their first load, or whose first load failed
  */
 public record FanficFilter(String q,
                            List<String> category,
@@ -42,10 +44,19 @@ public record FanficFilter(String q,
                            Integer minWords,
                            Integer maxWords,
                            Boolean completed,
-                           List<FanficStatus> status) {
+                           List<FanficStatus> status,
+                           Boolean loaded) {
+
+    /** Stories in these statuses have finished a load; the others may still have a PDF from an earlier one. */
+    private static final List<FanficStatus> LOADED = List.of(FanficStatus.PARSED, FanficStatus.PARSED_PARTIALLY);
 
     public static FanficFilter none() {
-        return new FanficFilter(null, null, null, null, null, null, null, null, null, null, null, null, null);
+        return new FanficFilter(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /** The same test as the {@code loaded} filter, for one story. */
+    public static boolean isLoaded(Fanfic fanfic) {
+        return LOADED.contains(fanfic.getStatus()) || fanfic.getPdfPath() != null;
     }
 
     public Specification<Fanfic> toSpecification() {
@@ -92,6 +103,11 @@ public record FanficFilter(String q,
             }
             if (status != null && !status.isEmpty()) {
                 all.add(root.get("status").in(status));
+            }
+            if (loaded != null) {
+                // A story being updated keeps its PDF, so it still counts as loaded.
+                Predicate isLoaded = cb.or(root.get("status").in(LOADED), cb.isNotNull(root.get("pdfPath")));
+                all.add(loaded ? isLoaded : cb.not(isLoaded));
             }
             return cb.and(all.toArray(Predicate[]::new));
         };

@@ -21,6 +21,31 @@ import { JobsService } from './jobs.service';
 
 const POLL_INTERVAL_MS = 4000;
 
+export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const PAGE_SIZE_KEY = 'ffreader-page-size';
+const HIDE_NOT_LOADED_KEY = 'ffreader-hide-not-loaded';
+
+function readSetting(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null; // Storage can be blocked; the defaults apply.
+  }
+}
+
+function writeSetting(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Remembered until the page is reloaded.
+  }
+}
+
+function savedPageSize(): number {
+  const size = Number(readSetting(PAGE_SIZE_KEY));
+  return PAGE_SIZE_OPTIONS.includes(size) ? size : PAGE_SIZE_OPTIONS[0];
+}
+
 /** Holds the current page of stories and refreshes it while any of them has a job running. */
 @Injectable({ providedIn: 'root' })
 export class FanficStore {
@@ -31,10 +56,14 @@ export class FanficStore {
   readonly fanfics = signal<Fanfic[]>([]);
   readonly totalElements = signal(0);
   readonly pageIndex = signal(0);
-  readonly pageSize = signal(10);
+  readonly pageSize = signal(savedPageSize());
+  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.totalElements() / this.pageSize())));
   readonly loading = signal(true);
   readonly failed = signal(false);
-  readonly filter = signal<FanficFilter>(EMPTY_FILTER);
+  readonly filter = signal<FanficFilter>({
+    ...EMPTY_FILTER,
+    hideNotLoaded: readSetting(HIDE_NOT_LOADED_KEY) === 'true'
+  });
   readonly filtering = computed(() => isFiltering(this.filter()));
   /** What the filter menus offer; refreshed when stories are added, removed or reloaded. */
   readonly facets = signal<FanficFacets | null>(null);
@@ -98,6 +127,9 @@ export class FanficStore {
 
   /** Narrows the list down, starting again from the first page. */
   setFilter(filter: FanficFilter): void {
+    if (filter.hideNotLoaded !== this.filter().hideNotLoaded) {
+      writeSetting(HIDE_NOT_LOADED_KEY, String(filter.hideNotLoaded));
+    }
     this.filter.set(filter);
     this.pageIndex.set(0);
     this.reload.next({ silent: false });
@@ -128,10 +160,18 @@ export class FanficStore {
     return this.jobs.retryFailed(request).pipe(tap(() => this.refresh()));
   }
 
+  setHideNotLoaded(hide: boolean): void {
+    this.updateFilter({ hideNotLoaded: hide });
+  }
+
+  /** Another page only needs the list itself; the filter menus stay as they are. */
   setPage(pageIndex: number, pageSize: number): void {
-    this.pageIndex.set(pageIndex);
+    if (pageSize !== this.pageSize()) {
+      writeSetting(PAGE_SIZE_KEY, String(pageSize));
+    }
+    this.pageIndex.set(Math.max(0, pageIndex));
     this.pageSize.set(pageSize);
-    this.refresh();
+    this.reload.next({ silent: false });
   }
 
   add(url: string): Observable<Fanfic> {
@@ -280,6 +320,11 @@ export class FanficStore {
           this.pageIndex.set(Math.max(page.totalPages - 1, 0));
           this.refresh();
           return;
+        }
+        // A story that finished loading changes the counts the filter menus show.
+        const wasBusy = new Set(this.fanfics().filter(isStoryBusy).map((f) => f.id));
+        if (page.content.some((f) => wasBusy.has(f.id) && !isStoryBusy(f))) {
+          this.reloadFacets.next();
         }
         this.fanfics.set(page.content);
         this.totalElements.set(page.totalElements);
