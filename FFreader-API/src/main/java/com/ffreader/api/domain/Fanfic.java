@@ -1,6 +1,8 @@
 package com.ffreader.api.domain;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.NoArgsConstructor;
@@ -107,6 +109,7 @@ public class Fanfic {
      * {@code FanficRepository.setMyRating}.
      */
     @Column(nullable = false, updatable = false)
+    @JdbcTypeCode(SqlTypes.SMALLINT) // The column is a SMALLINT (V8); schema validation must agree.
     private int myRating;
 
     @OneToMany(mappedBy = "fanfic", cascade = CascadeType.ALL, orphanRemoval = true)
