@@ -168,10 +168,27 @@ favorites.
 
 Pairings are the bracketed groups in the site's character list, such as `[Harry P., Daphne G.]`.
 
-While stories are queued or loading, the list header offers **Hide N not loaded**. It leaves out stories
-that haven't finished their first load yet, including ones whose first load failed, so only readable
-stories are listed. A story that is being updated stays visible. The choice is remembered in the
-browser.
+The filter menus depend on each other: pick **Naruto** under Fandom and the Characters and Pairing
+menus list only the characters and pairings of Naruto stories, with their counts. A crossover, such as
+*Naruto + Harry Potter*, counts as a story of each of its fandoms, so it shows up under both; the
+**Crossovers** menu lists only crossovers, or leaves them out.
+
+Each card shows the site's content rating (K, K+, T or M) and its fandoms as chips; click one to list
+only the stories that share it.
+
+Rate a story yourself from 1 (not for me) to 10 (loved it) with the score button on its card. **My
+rating** under Filters lists the stories you scored at least a given number, and **Sort → My rating**
+puts your best-rated stories first.
+
+Above the list, counters show how many stories are **Queued**, **Loading**, **Ready**, **Failed** and
+marked as **Favorites**. Click a counter to list only those stories; click it again to list them all.
+Mark a story as a favorite with the star on its card.
+
+While stories wait in the queue, the list offers **Hide N queued**. It leaves out stories still waiting
+for their first load; stories loading right now, and ones that failed, stay visible. The choice is
+remembered in the browser.
+
+The buttons on a story card are icons; hover one, or focus it with the keyboard, to see its name.
 
 The list has page controls above and below it, with buttons for the first and last page, and a
 **Page** box to jump straight to a page. It shows 10, 25, 50 or 100 stories per page; the size you pick
@@ -494,8 +511,12 @@ nothing useful yet.
 | Method | Path | Description | Responses |
 |--------|------|-------------|-----------|
 | `POST` | `/api/fanfics` | Queue a story; body: `{ "url": "https://www.fanfiction.net/s/..." }` | `202`, `400` invalid URL |
-| `GET` | `/api/fanfics?page=&size=&sort=` | List stories, newest first (default page size 10). Filters: `q` (words in title, description, characters, fandom or genre), `category`, `fandom`, `genre`, `rating`, `language`, `character` (each repeatable), `pairing`, `hasPairing`, `minWords`, `maxWords`, `completed`, `status`, `loaded` (`true` for stories that finished loading at least once, `false` for the rest). `sort` is one of `createdAt`, `title`, `words`, `favs`, `follows`, `reviews`, `publishedAt`, `siteUpdatedAt`, `chaptersCount`, with `,asc` or `,desc` | `200` |
-| `GET` | `/api/fanfics/facets` | The values stories have for each filter, with counts | `200` |
+| `GET` | `/api/fanfics?page=&size=&sort=` | List stories, newest first (default page size 10). Filters: `q` (words in title, description, characters, fandom or genre), `category`, `fandom`, `genre`, `rating`, `language`, `character` (each repeatable), `pairing`, `hasPairing`, `minWords`, `maxWords`, `completed`, `status`, `loaded` (`true` for stories that finished loading at least once, `false` for the rest), `queued` (`true` for stories waiting for their first load, `false` for the rest), `favorite`, `crossover` (`true` for crossovers, `false` for single-fandom stories), `minMyRating` (1 to 10). A `fandom` matches crossovers that include it. `sort` is one of `createdAt`, `title`, `words`, `favs`, `follows`, `reviews`, `publishedAt`, `siteUpdatedAt`, `chaptersCount`, `myRating`, with `,asc` or `,desc` | `200` |
+| `GET` | `/api/fanfics/facets` | The values stories have for each filter, with counts, and how many stories are queued, loading, loaded, failed and favorites. Takes the list's filters: each menu then counts only what the rest of the filter allows | `200` |
+| `PUT` | `/api/fanfics/{id}/favorite` | Mark a story as a favorite | `200`, `404` |
+| `DELETE` | `/api/fanfics/{id}/favorite` | Take a story off the favorites | `200`, `404` |
+| `PUT` | `/api/fanfics/{id}/rating` | Rate a story yourself; body: `{ "rating": 7 }`, 1 to 10 | `200`, `400`, `404` |
+| `DELETE` | `/api/fanfics/{id}/rating` | Clear your rating | `200`, `404` |
 | `GET` | `/api/fanfics/{id}` | Get one story and its status | `200`, `404` |
 | `GET` | `/api/fanfics/{id}/download` | Download the PDF | `200`, `404`, `409` not ready |
 | `DELETE` | `/api/fanfics/{id}` | Delete a story with its chapters, extraction files, translations and PDFs | `204`, `404`, `409` busy |

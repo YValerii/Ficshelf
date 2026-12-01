@@ -26,10 +26,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
 
 @Slf4j
 @Service
@@ -170,28 +172,91 @@ public class FanficService {
     /** Every value the library's stories have for each filter, most common first. */
     @Transactional(readOnly = true)
     public FanficFacetsResponse facets() {
+        return facets(FanficFilter.none());
+    }
+
+    /**
+     * The values each filter menu offers, given what else is picked: each menu counts the stories the
+     * rest of the filter allows. The state counts are for the whole library.
+     */
+    @Transactional(readOnly = true)
+    public FanficFacetsResponse facets(FanficFilter filter) {
+        // Menus with nothing picked share one query.
+        Map<FanficFilter, List<Fanfic>> found = new HashMap<>();
+        Function<FanficFilter.Facet, List<Fanfic>> stories = facet ->
+                found.computeIfAbsent(filter.without(facet), f -> fanficRepository.findAll(f.toSpecification()));
+
         Map<String, Long> categories = new HashMap<>();
+        stories.apply(FanficFilter.Facet.CATEGORY).forEach(f -> count(categories, f.getCategory()));
         Map<String, Long> fandoms = new HashMap<>();
+        stories.apply(FanficFilter.Facet.FANDOM).forEach(f -> FanficFilter.fandoms(f.getFandom()).forEach(x -> count(fandoms, x)));
         Map<String, Long> genres = new HashMap<>();
+        stories.apply(FanficFilter.Facet.GENRE).forEach(f -> splitGenres(f.getGenre()).forEach(g -> count(genres, g)));
         Map<String, Long> ratings = new HashMap<>();
+        stories.apply(FanficFilter.Facet.RATING).forEach(f -> count(ratings, f.getRating()));
         Map<String, Long> languages = new HashMap<>();
+        stories.apply(FanficFilter.Facet.LANGUAGE).forEach(f -> count(languages, f.getLanguage()));
         Map<String, Long> characters = new HashMap<>();
+        stories.apply(FanficFilter.Facet.CHARACTER).forEach(f -> Pairings.characters(f.getCharacters()).forEach(c -> count(characters, c)));
         Map<String, Long> pairings = new HashMap<>();
+        stories.apply(FanficFilter.Facet.PAIRING).forEach(f -> Pairings.decode(f.getPairings()).forEach(p -> count(pairings, p)));
+        Map<String, Long> myRatings = new HashMap<>();
+        stories.apply(FanficFilter.Facet.MY_RATING).stream().filter(f -> f.getMyRating() > 0)
+                .forEach(f -> count(myRatings, String.valueOf(f.getMyRating())));
+        long crossovers = stories.apply(FanficFilter.Facet.CROSSOVER).stream()
+                .filter(f -> FanficFilter.isCrossover(f.getFandom())).count();
+        long single = stories.apply(FanficFilter.Facet.CROSSOVER).size() - crossovers;
+
         long notLoaded = 0;
+        long total = 0, queued = 0, loading = 0, loaded = 0, failed = 0, favorites = 0;
         for (Fanfic f : fanficRepository.findAll()) {
+            total++;
             if (!FanficFilter.isLoaded(f)) {
                 notLoaded++;
             }
-            count(categories, f.getCategory());
-            count(fandoms, f.getFandom());
-            count(ratings, f.getRating());
-            count(languages, f.getLanguage());
-            splitGenres(f.getGenre()).forEach(g -> count(genres, g));
-            Pairings.characters(f.getCharacters()).forEach(c -> count(characters, c));
-            Pairings.decode(f.getPairings()).forEach(p -> count(pairings, p));
+            if (FanficFilter.isQueued(f)) {
+                queued++;
+            }
+            switch (f.getStatus()) {
+                case PARSING -> loading++;
+                case PARSED, PARSED_PARTIALLY -> loaded++;
+                case FAILED -> failed++;
+                case PENDING -> { }
+            }
+            if (f.isFavorite()) {
+                favorites++;
+            }
         }
+        // Scores read best from the top down, not by how many stories have them.
+        List<FanficFacetsResponse.Facet> scores = myRatings.entrySet().stream()
+                .sorted(Comparator.comparingInt((Map.Entry<String, Long> e) -> Integer.parseInt(e.getKey())).reversed())
+                .map(e -> new FanficFacetsResponse.Facet(e.getKey(), e.getValue()))
+                .toList();
         return new FanficFacetsResponse(sorted(categories), sorted(fandoms), sorted(genres), sorted(ratings),
-                sorted(languages), sorted(characters), sorted(pairings), notLoaded);
+                sorted(languages), sorted(characters), sorted(pairings), notLoaded,
+                new FanficFacetsResponse.Counts(total, queued, loading, loaded, failed, favorites),
+                scores, new FanficFacetsResponse.Crossover(crossovers, single));
+    }
+
+    /** Sets the reader's own score for the story, 1 to 10, or clears it with 0. */
+    @Transactional
+    public Fanfic setMyRating(UUID id, int rating) {
+        if (rating < 0 || rating > 10) {
+            throw new IllegalArgumentException("A rating is 1 to 10, or 0 to clear it");
+        }
+        if (fanficRepository.setMyRating(id, rating) == 0) {
+            throw new FanficNotFoundException(id);
+        }
+        return get(id);
+    }
+
+    /** Marks the story as a favorite, or not, and returns it as it is now. */
+    @Transactional
+    public Fanfic setFavorite(UUID id, boolean favorite) {
+        if (fanficRepository.setFavorite(id, favorite) == 0) {
+            throw new FanficNotFoundException(id);
+        }
+        return get(id);
     }
 
     /** "Romance/Hurt/Comfort" is two genres; "Hurt/Comfort" is one of them. */

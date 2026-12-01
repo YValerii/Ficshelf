@@ -11,7 +11,7 @@ import { debounceTime, distinctUntilChanged } from 'rxjs';
 
 import { I18nService } from '../../i18n/i18n.service';
 import { MessageKey } from '../../i18n/messages.en';
-import { Facet, FanficFilter, SizeFilter, SortField } from '../../models/fanfic.model';
+import { CONTENT_RATINGS, Facet, FanficFilter, SizeFilter, SortField } from '../../models/fanfic.model';
 import { FanficStore } from '../../services/fanfic-store.service';
 
 /** Filters that pick any number of values from the library's own. */
@@ -56,24 +56,48 @@ export class FanficFiltersComponent {
   readonly expanded = signal(false);
 
   readonly sizes: SizeFilter[] = ['short', 'medium', 'long', 'epic'];
-  readonly sorts: SortField[] = ['createdAt', 'siteUpdatedAt', 'publishedAt', 'title', 'words', 'favs'];
+  readonly sorts: SortField[] = ['createdAt', 'siteUpdatedAt', 'publishedAt', 'title', 'words', 'favs', 'myRating'];
+  /** Scores for the "My rating" menu, best first. */
+  readonly scores = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 
   readonly filter = this.store.filter;
 
+  /**
+   * Each menu offers what the rest of the filter allows, so picking Naruto narrows the characters and
+   * pairings to Naruto's. Values already picked stay in their menu, to be unpicked, even with no story left.
+   */
   readonly lists = computed<ListFilter[]>(() => {
     const facets = this.store.facets();
-    const top = (values: Facet[] | undefined) => (values ?? []).slice(0, MAX_OPTIONS);
+    const f = this.filter();
+    const top = (field: ListField, values: Facet[] | undefined) => withPicked((values ?? []).slice(0, MAX_OPTIONS), f[field]);
     return [
-      { field: 'fandom', label: 'filters.fandom', icon: 'category', options: top(facets?.fandoms) },
-      { field: 'genre', label: 'filters.genre', icon: 'theater_comedy', options: top(facets?.genres) },
-      { field: 'character', label: 'filters.character', icon: 'person', options: top(facets?.characters) },
-      { field: 'rating', label: 'filters.rating', icon: 'shield', options: top(facets?.ratings) },
-      { field: 'language', label: 'filters.language', icon: 'language', options: top(facets?.languages) },
-      { field: 'category', label: 'filters.category', icon: 'folder', options: top(facets?.categories) }
+      { field: 'rating', label: 'filters.rating', icon: 'shield', options: byContentRating(top('rating', facets?.ratings)) },
+      { field: 'fandom', label: 'filters.fandom', icon: 'category', options: top('fandom', facets?.fandoms) },
+      { field: 'character', label: 'filters.character', icon: 'person', options: top('character', facets?.characters) },
+      { field: 'genre', label: 'filters.genre', icon: 'theater_comedy', options: top('genre', facets?.genres) },
+      { field: 'language', label: 'filters.language', icon: 'language', options: top('language', facets?.languages) },
+      { field: 'category', label: 'filters.category', icon: 'folder', options: top('category', facets?.categories) }
     ];
   });
 
-  readonly pairings = computed(() => (this.store.facets()?.pairings ?? []).slice(0, MAX_OPTIONS));
+  readonly pairings = computed(() => {
+    const picked = this.filter().pairing;
+    return withPicked((this.store.facets()?.pairings ?? []).slice(0, MAX_OPTIONS), picked ? [picked] : []);
+  });
+
+  readonly crossover = computed(() => this.store.facets()?.crossover ?? { crossovers: 0, single: 0 });
+
+  /** How many stories have at least each score, for the "My rating" menu. */
+  readonly scoreCounts = computed(() => {
+    const counts = new Map((this.store.facets()?.myRatings ?? []).map((f) => [Number(f.value), f.count]));
+    let running = 0;
+    const atLeast = new Map<number, number>();
+    for (const score of this.scores) {
+      running += counts.get(score) ?? 0;
+      atLeast.set(score, running);
+    }
+    return atLeast;
+  });
 
   /** How many filters are on, for the toggle button. */
   readonly activeCount = computed(() => this.chips().length);
@@ -102,6 +126,18 @@ export class FanficFiltersComponent {
       chips.push({
         label: this.i18n.t(f.completed ? 'filters.complete' : 'filters.inProgress'),
         remove: () => this.store.updateFilter({ completed: null })
+      });
+    }
+    if (f.crossover != null) {
+      chips.push({
+        label: this.i18n.t(f.crossover ? 'filters.crossoverOnly' : 'filters.noCrossover'),
+        remove: () => this.store.updateFilter({ crossover: null })
+      });
+    }
+    if (f.minMyRating) {
+      chips.push({
+        label: this.i18n.t('filters.myRatingChip', { rating: f.minMyRating }),
+        remove: () => this.store.updateFilter({ minMyRating: null })
       });
     }
     return chips;
@@ -163,6 +199,14 @@ export class FanficFiltersComponent {
     this.store.updateFilter({ completed });
   }
 
+  setCrossover(crossover: boolean | null): void {
+    this.store.updateFilter({ crossover });
+  }
+
+  setMinMyRating(minMyRating: number | null): void {
+    this.store.updateFilter({ minMyRating });
+  }
+
   setSort(sort: SortField): void {
     this.store.updateFilter({ sort });
   }
@@ -174,4 +218,19 @@ export class FanficFiltersComponent {
   sortLabel(sort: SortField): string {
     return this.i18n.t(`filters.sort.${sort}`);
   }
+}
+
+/** The values a menu offers, plus any picked value that no story in the narrowed list has any more. */
+function withPicked(options: Facet[], picked: string[]): Facet[] {
+  const missing = picked.filter((value) => !options.some((o) => o.value === value));
+  return [...options, ...missing.map((value) => ({ value, count: 0 }))];
+}
+
+/** K, K+, T, M in that order, rather than by how many stories have each. */
+function byContentRating(options: Facet[]): Facet[] {
+  const rank = (value: string) => {
+    const i = CONTENT_RATINGS.indexOf(value);
+    return i < 0 ? CONTENT_RATINGS.length : i;
+  };
+  return [...options].sort((a, b) => rank(a.value) - rank(b.value) || a.value.localeCompare(b.value));
 }

@@ -11,6 +11,7 @@ import { I18nService } from '../../i18n/i18n.service';
 import {
   Audiobook,
   Fanfic,
+  fandomsOf,
   FanficFilter,
   isAudioRunning,
   isPlayable,
@@ -27,6 +28,8 @@ import { formatDuration } from '../../services/time-format';
 import { StatusBadgeComponent } from '../status-badge/status-badge.component';
 
 export type FanficActionType =
+  | 'favorite'
+  | 'rate'
   | 'loadMissing'
   | 'checkUpdates'
   | 'reload'
@@ -48,6 +51,8 @@ export interface FanficAction {
   language?: string;
   /** For audio actions: "original" or a translation's language. */
   source?: string;
+  /** For "rate": the reader's score, 1 to 10, or 0 to clear it. */
+  rating?: number;
 }
 
 interface DownloadFile {
@@ -107,10 +112,25 @@ export class FanficCardComponent {
     () => this.fanfic().translations.some(isTranslationRunning) || this.fanfic().audiobooks.some(isAudioRunning)
   );
 
+  /** The content rating has a chip of its own, beside the fandoms. */
   readonly tags = computed(() => {
-    const { rating, language, genre } = this.fanfic();
-    return [rating && this.i18n.t('card.rated', { rating }), language, genre].filter(Boolean).join(' · ');
+    const { language, genre } = this.fanfic();
+    return [language, genre].filter(Boolean).join(' · ');
   });
+
+  /** One fandom, or each fandom of a crossover. */
+  readonly fandoms = computed(() => fandomsOf(this.fanfic().fandom));
+
+  readonly scores = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+  rate(rating: number): void {
+    this.action.emit({ type: 'rate', fanfic: this.fanfic(), rating: this.fanfic().myRating === rating ? 0 : rating });
+  }
+
+  /** Colours a score: low, middling, good, great. */
+  scoreLevel(score: number): string {
+    return score <= 4 ? 'low' : score <= 6 ? 'mid' : score <= 8 ? 'good' : 'great';
+  }
 
   readonly chapters = computed(() => {
     const { loadedChaptersCount: loaded, chaptersCount: total } = this.fanfic();

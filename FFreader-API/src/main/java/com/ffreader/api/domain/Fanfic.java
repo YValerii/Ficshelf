@@ -95,6 +95,20 @@ public class Fanfic {
     @Column(name = "defaults_pending", nullable = false, updatable = false)
     private boolean defaultsPending;
 
+    /**
+     * The reader marked the story as a favorite. Changed only by {@code FanficRepository.setFavorite},
+     * so the background jobs saving their own copy of the story can't undo it.
+     */
+    @Column(nullable = false, updatable = false)
+    private boolean favorite;
+
+    /**
+     * The reader's own score, 1 to 10, or 0 when not rated. Like {@link #favorite}, changed only by
+     * {@code FanficRepository.setMyRating}.
+     */
+    @Column(nullable = false, updatable = false)
+    private int myRating;
+
     @OneToMany(mappedBy = "fanfic", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Chapter> chapters = new ArrayList<>();
 

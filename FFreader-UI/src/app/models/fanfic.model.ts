@@ -167,6 +167,10 @@ export interface Fanfic {
   lastCheckedAt: string | null;
   updateCheckError: string | null;
   checkingForUpdates: boolean;
+  /** The reader marked the story as a favorite. */
+  favorite: boolean;
+  /** The reader's own score, 1 to 10; 0 when not rated. */
+  myRating: number;
   translations: Translation[];
   audiobooks: Audiobook[];
   /** Where reading stopped in each edition that was opened in the reader. */
@@ -189,7 +193,39 @@ export interface FanficFacets {
   pairings: Facet[];
   /** Stories still waiting for their first load, or whose first load failed. */
   notLoaded: number;
+  counts: StoryCounts;
+  /** How many stories have each of the reader's own scores, "10" first. */
+  myRatings: Facet[];
+  crossover: { crossovers: number; single: number };
 }
+
+/** Each fandom of a story: one, or several for a crossover such as "Naruto + Harry Potter". */
+export function fandomsOf(fandom: string | null): string[] {
+  return (fandom ?? '')
+    .split(' + ')
+    .map((f) => f.trim())
+    .filter((f, i, all) => f && all.indexOf(f) === i);
+}
+
+/** The site's content ratings, mildest first. */
+export const CONTENT_RATINGS = ['K', 'K+', 'T', 'M'];
+
+/** How many stories the library has in each state. */
+export interface StoryCounts {
+  total: number;
+  /** Waiting for their first load. */
+  queued: number;
+  /** Loading chapters right now, for the first time or an update. */
+  loading: number;
+  /** Finished loading, wholly or partly. */
+  loaded: number;
+  /** The last load failed. */
+  failed: number;
+  favorites: number;
+}
+
+/** A state the list can be narrowed down to, from the counters above it. */
+export type StoryState = 'queued' | 'loading' | 'loaded' | 'failed';
 
 export type SizeFilter = 'short' | 'medium' | 'long' | 'epic';
 
@@ -200,7 +236,7 @@ export const SIZE_RANGES: Record<SizeFilter, { min?: number; max?: number }> = {
   epic: { min: 150_000 }
 };
 
-export type SortField = 'createdAt' | 'siteUpdatedAt' | 'publishedAt' | 'title' | 'words' | 'favs';
+export type SortField = 'createdAt' | 'siteUpdatedAt' | 'publishedAt' | 'title' | 'words' | 'favs' | 'myRating';
 
 /** What the library list is narrowed down to; empty fields don't filter. */
 export interface FanficFilter {
@@ -215,8 +251,16 @@ export interface FanficFilter {
   hasPairing: boolean | null;
   size: SizeFilter | null;
   completed: boolean | null;
-  /** Leave out stories that aren't loaded yet: queued, loading for the first time, or failed. */
-  hideNotLoaded: boolean;
+  /** Leave out stories queued for their first load; the ones loading right now stay. */
+  hideQueued: boolean;
+  /** Only the stories marked as favorites. */
+  favorite: boolean;
+  /** Only the stories in this state. */
+  state: StoryState | null;
+  /** Only crossovers, or only stories set in a single fandom. */
+  crossover: boolean | null;
+  /** Only the stories the reader scored at least this, 1 to 10. */
+  minMyRating: number | null;
   sort: SortField;
 }
 
@@ -232,7 +276,11 @@ export const EMPTY_FILTER: FanficFilter = {
   hasPairing: null,
   size: null,
   completed: null,
-  hideNotLoaded: false,
+  hideQueued: false,
+  favorite: false,
+  state: null,
+  crossover: null,
+  minMyRating: null,
   sort: 'createdAt'
 };
 
@@ -246,7 +294,11 @@ export function isFiltering(filter: FanficFilter): boolean {
     filter.hasPairing != null ||
     filter.size != null ||
     filter.completed != null ||
-    filter.hideNotLoaded
+    filter.hideQueued ||
+    filter.favorite ||
+    filter.state != null ||
+    filter.crossover != null ||
+    filter.minMyRating != null
   );
 }
 

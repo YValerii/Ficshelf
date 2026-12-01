@@ -13,13 +13,28 @@
         @if (story.characters) {
           <p class="card__tags card__tags--characters">{{ story.characters }}</p>
         }
-        @if (story.fandom || story.pairings.length > 0 || story.completed) {
+        @if (story.rating || story.fandom || story.pairings.length > 0 || story.completed) {
           <div class="card__meta">
-            @if (story.fandom) {
+            @if (story.rating) {
+              <button type="button" class="meta-chip meta-chip--rating"
+                      [matTooltip]="i18n.t('card.contentRating', { rating: story.rating })"
+                      [attr.aria-label]="i18n.t('card.contentRating', { rating: story.rating })"
+                      (click)="filterBy({ rating: [story.rating] })">
+                <mat-icon aria-hidden="true">shield</mat-icon>{{ story.rating }}
+              </button>
+            }
+            @for (fandom of fandoms(); track fandom) {
               <button type="button" class="meta-chip"
-                      [matTooltip]="i18n.t('card.filterBy', { value: story.fandom })"
-                      (click)="filterBy({ fandom: [story.fandom] })">
-                <mat-icon aria-hidden="true">category</mat-icon>{{ story.fandom }}
+                      [matTooltip]="i18n.t('card.filterBy', { value: fandom })"
+                      (click)="filterBy({ fandom: [fandom] })">
+                <mat-icon aria-hidden="true">category</mat-icon>{{ fandom }}
+              </button>
+            }
+            @if (fandoms().length > 1) {
+              <button type="button" class="meta-chip meta-chip--crossover"
+                      [matTooltip]="i18n.t('card.filterBy', { value: i18n.t('card.crossover') })"
+                      (click)="filterBy({ crossover: true })">
+                <mat-icon aria-hidden="true">join_inner</mat-icon>{{ i18n.t('card.crossover') }}
               </button>
             }
             @for (pairing of story.pairings; track pairing) {
@@ -174,64 +189,121 @@
         }
       </ul>
 
+      <!-- Icon buttons; each one's name is its tooltip and its accessible label. The span keeps the
+           tooltip working while the button inside is disabled. -->
       <div class="card__actions">
-        <button matButton="outlined" type="button"
-                [disabled]="!canTranslate()"
-                (click)="emit('translate')">
-          <mat-icon aria-hidden="true">translate</mat-icon>
-          {{ i18n.t('card.translate') }}
-        </button>
+        @let rateLabel = story.myRating > 0 ? i18n.t('card.myRating', { rating: story.myRating }) : i18n.t('card.rate');
+        <span [matTooltip]="rateLabel">
+          @if (story.myRating > 0) {
+            <button type="button" [class]="'score score--' + scoreLevel(story.myRating)"
+                    [matMenuTriggerFor]="rateMenu"
+                    [attr.aria-label]="rateLabel">
+              <mat-icon aria-hidden="true">thumbs_up_down</mat-icon>
+              <span class="score__value">{{ story.myRating }}</span>
+            </button>
+          } @else {
+            <button matIconButton type="button" class="action"
+                    [matMenuTriggerFor]="rateMenu"
+                    [attr.aria-label]="rateLabel">
+              <mat-icon aria-hidden="true">thumbs_up_down</mat-icon>
+            </button>
+          }
+        </span>
+
+        @let favoriteLabel = i18n.t(story.favorite ? 'card.favoriteRemove' : 'card.favoriteAdd');
+        <span [matTooltip]="favoriteLabel">
+          <button matIconButton type="button" class="action action--favorite"
+                  [class.action--on]="story.favorite"
+                  [attr.aria-pressed]="story.favorite"
+                  [attr.aria-label]="favoriteLabel"
+                  (click)="emit('favorite')">
+            <mat-icon aria-hidden="true">{{ story.favorite ? 'star' : 'star_outline' }}</mat-icon>
+          </button>
+        </span>
+
+        <span [matTooltip]="i18n.t('card.translate')">
+          <button matIconButton type="button" class="action"
+                  [disabled]="!canTranslate()"
+                  [attr.aria-label]="i18n.t('card.translate')"
+                  (click)="emit('translate')">
+            <mat-icon aria-hidden="true">translate</mat-icon>
+          </button>
+        </span>
 
         @if (resumable(); as audiobook) {
-          <button matButton="tonal" type="button" (click)="listen()">
-            <mat-icon aria-hidden="true">{{ isPlayingNow(audiobook) ? 'pause' : 'play_arrow' }}</mat-icon>
-            {{ i18n.t(isPlayingNow(audiobook) ? 'player.pause' : audiobook.lastChapter != null ? 'card.resume' : 'card.listen') }}
-          </button>
+          @let listenLabel = i18n.t(isPlayingNow(audiobook) ? 'player.pause' : audiobook.lastChapter != null ? 'card.resume' : 'card.listen');
+          <span [matTooltip]="listenLabel">
+            <button matIconButton type="button" class="action action--tonal"
+                    [attr.aria-label]="listenLabel"
+                    (click)="listen()">
+              <mat-icon aria-hidden="true">{{ isPlayingNow(audiobook) ? 'pause_circle' : 'play_circle' }}</mat-icon>
+            </button>
+          </span>
         } @else {
-          <button matButton="outlined" type="button"
-                  [disabled]="!canNarrate()"
-                  (click)="emitAudio('audio')">
-            <mat-icon aria-hidden="true">headphones</mat-icon>
-            {{ i18n.t('card.audio') }}
-          </button>
+          <span [matTooltip]="i18n.t('card.audio')">
+            <button matIconButton type="button" class="action"
+                    [disabled]="!canNarrate()"
+                    [attr.aria-label]="i18n.t('card.audio')"
+                    (click)="emitAudio('audio')">
+              <mat-icon aria-hidden="true">headphones</mat-icon>
+            </button>
+          </span>
         }
 
         @let downloadFiles = files();
         @if (downloadFiles.length > 1) {
-          <button matButton="outlined" type="button" [matMenuTriggerFor]="downloadMenu">
-            <mat-icon aria-hidden="true">download</mat-icon>
-            {{ i18n.t('card.download') }}
-            <mat-icon iconPositionEnd aria-hidden="true">arrow_drop_down</mat-icon>
-          </button>
+          <span [matTooltip]="i18n.t('card.download')">
+            <button matIconButton type="button" class="action"
+                    [matMenuTriggerFor]="downloadMenu"
+                    [attr.aria-label]="i18n.t('card.download')">
+              <mat-icon aria-hidden="true">download</mat-icon>
+            </button>
+          </span>
         } @else if (downloadFiles.length === 1) {
-          <a matButton="outlined" [href]="downloadFiles[0].url" download>
-            <mat-icon aria-hidden="true">download</mat-icon>
-            {{ i18n.t('card.download') }}
-          </a>
+          <span [matTooltip]="i18n.t('card.download')">
+            <a matIconButton class="action" [href]="downloadFiles[0].url" download
+               [attr.aria-label]="i18n.t('card.download')">
+              <mat-icon aria-hidden="true">download</mat-icon>
+            </a>
+          </span>
         } @else {
           <span [matTooltip]="i18n.t('card.downloadNotReady')">
-            <button matButton="outlined" type="button" disabled>
+            <button matIconButton type="button" class="action" disabled
+                    [attr.aria-label]="i18n.t('card.download')">
               <mat-icon aria-hidden="true">download</mat-icon>
-              {{ i18n.t('card.download') }}
             </button>
           </span>
         }
 
         @let editions = readable();
-        @if (editions.length > 1) {
-          <button matButton="filled" type="button" [matMenuTriggerFor]="readMenu">
-            <mat-icon aria-hidden="true">auto_stories</mat-icon>
-            {{ i18n.t(lastRead() ? 'card.continueReading' : 'card.read') }}
-            <mat-icon iconPositionEnd aria-hidden="true">arrow_drop_down</mat-icon>
-          </button>
-        } @else if (editions.length === 1) {
-          <button matButton="filled" type="button" (click)="read(editions[0].source)">
-            <mat-icon aria-hidden="true">auto_stories</mat-icon>
-            {{ i18n.t(lastRead() ? 'card.continueReading' : 'card.read') }}
-          </button>
+        @if (editions.length > 0) {
+          @let readLabel = i18n.t(lastRead() ? 'card.continueReading' : 'card.read');
+          <span [matTooltip]="readLabel">
+            @if (editions.length > 1) {
+              <button matIconButton type="button" class="action action--filled"
+                      [matMenuTriggerFor]="readMenu"
+                      [attr.aria-label]="readLabel">
+                <mat-icon aria-hidden="true">auto_stories</mat-icon>
+              </button>
+            } @else {
+              <button matIconButton type="button" class="action action--filled"
+                      [attr.aria-label]="readLabel"
+                      (click)="read(editions[0].source)">
+                <mat-icon aria-hidden="true">auto_stories</mat-icon>
+              </button>
+            }
+          </span>
         }
 
-        <button matIconButton type="button" class="card__more"
+        <span [matTooltip]="i18n.t('card.delete')">
+          <button matIconButton type="button" class="action action--danger"
+                  [attr.aria-label]="i18n.t('card.delete')"
+                  (click)="emit('delete')">
+            <mat-icon aria-hidden="true">delete</mat-icon>
+          </button>
+        </span>
+
+        <button matIconButton type="button" class="action"
                 [matMenuTriggerFor]="moreMenu"
                 [matTooltip]="i18n.t('card.more')"
                 [attr.aria-label]="i18n.t('card.more')">
@@ -281,11 +353,6 @@
     <mat-icon aria-hidden="true">open_in_new</mat-icon>
     <span>{{ i18n.t('card.openSource') }}</span>
   </a>
-  <mat-divider />
-  <button mat-menu-item type="button" class="menu-item--danger" (click)="emit('delete')">
-    <mat-icon aria-hidden="true">delete</mat-icon>
-    <span>{{ i18n.t('card.delete') }}</span>
-  </button>
 </mat-menu>
 
 <mat-menu #translationMenu="matMenu">
@@ -384,6 +451,36 @@
       <span>{{ i18n.t('card.audioDelete') }}</span>
     </button>
   </ng-template>
+</mat-menu>
+
+<mat-menu #rateMenu="matMenu" class="rate-menu" xPosition="before">
+  <div class="rate" role="group" [attr.aria-label]="i18n.t('card.rate')" (click)="$event.stopPropagation()">
+    <div class="rate__scale" aria-hidden="true">
+      <span>{{ i18n.t('card.rateLow') }}</span>
+      <span>{{ i18n.t('card.rateHigh') }}</span>
+    </div>
+    <div class="rate__grid">
+      @for (score of scores; track score) {
+        <button mat-menu-item type="button"
+                class="rate__value"
+                [class.score--low]="scoreLevel(score) === 'low'"
+                [class.score--mid]="scoreLevel(score) === 'mid'"
+                [class.score--good]="scoreLevel(score) === 'good'"
+                [class.score--great]="scoreLevel(score) === 'great'"
+                [class.rate__value--on]="fanfic().myRating === score"
+                [attr.aria-pressed]="fanfic().myRating === score"
+                [attr.aria-label]="i18n.t('card.rateValue', { rating: score })"
+                (click)="rate(score)">{{ score }}</button>
+      }
+    </div>
+  </div>
+  @if (fanfic().myRating > 0) {
+    <mat-divider />
+    <button mat-menu-item type="button" (click)="rate(0)">
+      <mat-icon aria-hidden="true">backspace</mat-icon>
+      <span>{{ i18n.t('card.clearRating') }}</span>
+    </button>
+  }
 </mat-menu>
 
 <mat-menu #readMenu="matMenu" xPosition="before">

@@ -36,9 +36,13 @@ const DIALOG_WIDTH = { width: '440px', maxWidth: 'calc(100vw - 32px)' };
       [failed]="store.failed()"
       [filtering]="store.filtering()"
       [retryableCount]="store.retryableCount()"
-      [notLoadedCount]="store.facets()?.notLoaded ?? 0"
-      [hideNotLoaded]="store.filter().hideNotLoaded"
-      (hideNotLoadedChange)="store.setHideNotLoaded($event)"
+      [counts]="store.facets()?.counts ?? null"
+      [activeState]="store.filter().state"
+      [favoritesOnly]="store.filter().favorite"
+      [hideQueued]="store.filter().hideQueued"
+      (hideQueuedChange)="store.setHideQueued($event)"
+      (stateToggle)="store.toggleState($event)"
+      (favoritesToggle)="store.toggleFavoritesOnly()"
       (clearFilters)="store.clearFilters()"
       (pageChange)="onPageChange($event)"
       (retry)="store.refresh()"
@@ -68,8 +72,18 @@ export class LibraryPageComponent {
     this.run(this.store.checkAllForUpdates(), 'notify.checkAllQueued');
   }
 
-  onAction({ type, fanfic, language, source }: FanficAction): void {
+  onAction({ type, fanfic, language, source, rating }: FanficAction): void {
     switch (type) {
+      case 'favorite':
+        this.store.setFavorite(fanfic, !fanfic.favorite).subscribe({
+          error: (err) => this.notify(this.i18n.t(httpErrorKey(err)))
+        });
+        break;
+      case 'rate':
+        this.store.setMyRating(fanfic, rating ?? 0).subscribe({
+          error: (err) => this.notify(this.i18n.t(httpErrorKey(err)))
+        });
+        break;
       case 'loadMissing':
         this.run(this.store.loadMissing(fanfic.id), 'notify.updateQueued');
         break;

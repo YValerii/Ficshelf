@@ -316,7 +316,7 @@
 .card__actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   margin-left: auto;
 
   // Keeps the tooltip working while the button inside is disabled.
@@ -325,8 +325,28 @@
   }
 }
 
-.card__more {
+.action {
   color: var(--mat-sys-on-surface-variant);
+}
+
+// The main action of the card: reading.
+.action--filled:not([disabled]) {
+  background: var(--mat-sys-primary);
+  color: var(--mat-sys-on-primary);
+}
+
+// Listening, once there is something to listen to.
+.action--tonal:not([disabled]) {
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
+}
+
+.action--favorite.action--on {
+  color: var(--app-on-warning-container);
+}
+
+.action--danger:not([disabled]):hover {
+  color: var(--mat-sys-error);
 }
 
 .spin {
@@ -441,4 +461,102 @@
 .chip--cancelled {
   opacity: 0.75;
   border-style: dashed;
+}
+
+.meta-chip--rating {
+  font-weight: 600;
+
+  .mat-icon {
+    color: var(--mat-sys-primary);
+  }
+}
+
+.meta-chip--crossover .mat-icon {
+  color: var(--mat-sys-secondary);
+}
+
+// ---- the reader's own score ------------------------------------------
+
+.score {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  margin-inline: 4px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: var(--mat-sys-corner-full);
+  font: var(--mat-sys-label-large);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 2px;
+  }
+
+  .mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+  }
+}
+
+.score--low {
+  background: var(--mat-sys-error-container);
+  color: var(--mat-sys-on-error-container);
+}
+
+.score--mid {
+  background: var(--mat-sys-surface-container-highest);
+  color: var(--mat-sys-on-surface);
+}
+
+.score--good {
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
+}
+
+.score--great {
+  background: var(--mat-sys-primary-container);
+  color: var(--mat-sys-on-primary-container);
+}
+
+.rate {
+  padding: 8px 12px 4px;
+}
+
+.rate__scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  font: var(--mat-sys-label-small);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.rate__grid {
+  display: grid;
+  grid-template-columns: repeat(5, 40px);
+  gap: 6px;
+}
+
+// Menu items made into a grid of score buttons, so the menu's own keyboard handling still works.
+.rate__value.mat-mdc-menu-item {
+  justify-content: center;
+  min-height: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--mat-sys-corner-small);
+  font: var(--mat-sys-label-large);
+  font-variant-numeric: tabular-nums;
+
+  ::ng-deep .mat-mdc-menu-item-text {
+    flex: 0 0 auto;
+  }
+}
+
+.rate__value--on {
+  outline: 2px solid var(--mat-sys-primary);
+  outline-offset: 1px;
 }

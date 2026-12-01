@@ -13,6 +13,7 @@ import {
   isStoryBusy,
   isTranslationRunning,
   ReadingPosition,
+  StoryState,
   Translation
 } from '../models/fanfic.model';
 import { FailedSummary, Retried, retryableCount, RetryRequest } from '../models/jobs.model';
@@ -23,7 +24,7 @@ const POLL_INTERVAL_MS = 4000;
 
 export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 const PAGE_SIZE_KEY = 'ffreader-page-size';
-const HIDE_NOT_LOADED_KEY = 'ffreader-hide-not-loaded';
+const HIDE_QUEUED_KEY = 'ffreader-hide-queued';
 
 function readSetting(key: string): string | null {
   try {
@@ -62,7 +63,7 @@ export class FanficStore {
   readonly failed = signal(false);
   readonly filter = signal<FanficFilter>({
     ...EMPTY_FILTER,
-    hideNotLoaded: readSetting(HIDE_NOT_LOADED_KEY) === 'true'
+    hideQueued: readSetting(HIDE_QUEUED_KEY) === 'true'
   });
   readonly filtering = computed(() => isFiltering(this.filter()));
   /** What the filter menus offer; refreshed when stories are added, removed or reloaded. */
@@ -105,7 +106,7 @@ export class FanficStore {
 
     this.reloadFacets
       .pipe(
-        switchMap(() => this.api.facets().pipe(catchError(() => EMPTY))),
+        switchMap(() => this.api.facets(this.filter()).pipe(catchError(() => EMPTY))),
         takeUntilDestroyed(destroyRef)
       )
       .subscribe((facets) => this.facets.set(facets));
@@ -127,20 +128,24 @@ export class FanficStore {
 
   /** Narrows the list down, starting again from the first page. */
   setFilter(filter: FanficFilter): void {
-    if (filter.hideNotLoaded !== this.filter().hideNotLoaded) {
-      writeSetting(HIDE_NOT_LOADED_KEY, String(filter.hideNotLoaded));
+    if (filter.hideQueued !== this.filter().hideQueued) {
+      writeSetting(HIDE_QUEUED_KEY, String(filter.hideQueued));
     }
     this.filter.set(filter);
     this.pageIndex.set(0);
     this.reload.next({ silent: false });
+    // The menus offer only what the rest of the filter allows: Naruto's characters once Naruto is picked.
+    this.reloadFacets.next();
   }
 
   updateFilter(change: Partial<FanficFilter>): void {
     this.setFilter({ ...this.filter(), ...change });
   }
 
+  /** Keeps the sort order, and whether queued stories are hidden: that is a preference, not a search. */
   clearFilters(): void {
-    this.setFilter({ ...EMPTY_FILTER, sort: this.filter().sort });
+    const { sort, hideQueued } = this.filter();
+    this.setFilter({ ...EMPTY_FILTER, sort, hideQueued });
   }
 
   refreshInfo(id: string): Observable<Fanfic> {
@@ -160,8 +165,53 @@ export class FanficStore {
     return this.jobs.retryFailed(request).pipe(tap(() => this.refresh()));
   }
 
-  setHideNotLoaded(hide: boolean): void {
-    this.updateFilter({ hideNotLoaded: hide });
+  setHideQueued(hide: boolean): void {
+    this.updateFilter({ hideQueued: hide });
+  }
+
+  /** Narrows the list to one state, or shows every state again when it is picked a second time. */
+  toggleState(state: StoryState): void {
+    this.updateFilter({ state: this.filter().state === state ? null : state });
+  }
+
+  toggleFavoritesOnly(): void {
+    this.updateFilter({ favorite: !this.filter().favorite });
+  }
+
+  /** Shows the new score at once, and puts the old one back if saving it fails. */
+  setMyRating(fanfic: Fanfic, rating: number): Observable<Fanfic> {
+    this.replace({ ...fanfic, myRating: rating });
+    return this.api.setMyRating(fanfic.id, rating).pipe(
+      tap({
+        next: (saved) => {
+          this.replace(saved);
+          this.reloadFacets.next();
+          const min = this.filter().minMyRating;
+          if (min && rating < min) {
+            this.reload.next({ silent: true });
+          }
+        },
+        error: () => this.replace(fanfic)
+      })
+    );
+  }
+
+  /** Shows the new mark at once, and puts the old one back if saving it fails. */
+  setFavorite(fanfic: Fanfic, favorite: boolean): Observable<Fanfic> {
+    this.replace({ ...fanfic, favorite });
+    return this.api.setFavorite(fanfic.id, favorite).pipe(
+      tap({
+        next: (saved) => {
+          this.replace(saved);
+          this.reloadFacets.next();
+          // A story taken off the favorites no longer belongs in a list of favorites.
+          if (!favorite && this.filter().favorite) {
+            this.reload.next({ silent: true });
+          }
+        },
+        error: () => this.replace(fanfic)
+      })
+    );
   }
 
   /** Another page only needs the list itself; the filter menus stay as they are. */
@@ -321,9 +371,9 @@ export class FanficStore {
           this.refresh();
           return;
         }
-        // A story that finished loading changes the counts the filter menus show.
-        const wasBusy = new Set(this.fanfics().filter(isStoryBusy).map((f) => f.id));
-        if (page.content.some((f) => wasBusy.has(f.id) && !isStoryBusy(f))) {
+        // A story that started or finished loading changes the counters and the filter menus.
+        const before = new Map(this.fanfics().map((f) => [f.id, f.status]));
+        if (page.content.some((f) => before.has(f.id) && before.get(f.id) !== f.status)) {
           this.reloadFacets.next();
         }
         this.fanfics.set(page.content);

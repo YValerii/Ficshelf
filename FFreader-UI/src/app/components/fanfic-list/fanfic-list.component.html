@@ -5,16 +5,6 @@
       @if (totalElements() > 0) {
         <span class="list-header__count">{{ countLabel() }}</span>
       }
-      @if (notLoadedCount() > 0 || hideNotLoaded()) {
-        <button matButton type="button" class="not-loaded-toggle"
-                [class.not-loaded-toggle--on]="hideNotLoaded()"
-                [attr.aria-pressed]="hideNotLoaded()"
-                [matTooltip]="i18n.t(hideNotLoaded() ? 'list.notLoadedHiddenHint' : 'list.notLoadedHint')"
-                (click)="hideNotLoadedChange.emit(!hideNotLoaded())">
-          <mat-icon aria-hidden="true">{{ hideNotLoaded() ? 'visibility' : 'visibility_off' }}</mat-icon>
-          {{ i18n.t(hideNotLoaded() ? 'list.showNotLoaded' : 'list.hideNotLoaded', { count: notLoadedCount() }) }}
-        </button>
-      }
     </div>
     @if (retryableCount() > 0) {
       <button matButton="tonal" type="button" class="retry-failed" (click)="retryFailed.emit()">
@@ -31,6 +21,35 @@
       </button>
     }
   </div>
+
+  @if (counters().length > 0 || showQueuedToggle()) {
+    <div class="counters">
+      <div class="counters__list" role="group" [attr.aria-label]="i18n.t('counts.label')">
+        @for (counter of counters(); track counter.key) {
+          <button type="button" [class]="'counter counter--' + counter.key"
+                  [class.counter--on]="counter.active"
+                  [attr.aria-pressed]="counter.active"
+                  [attr.aria-label]="counter.label + ': ' + counter.count"
+                  [matTooltip]="i18n.t(counter.active ? 'counts.showAll' : 'counts.showOnly')"
+                  (click)="counterClick(counter.key)">
+            <mat-icon aria-hidden="true" [class.spin]="counter.key === 'loading'">{{ counter.icon }}</mat-icon>
+            <span class="counter__label">{{ counter.label }}</span>
+            <span class="counter__count" aria-hidden="true">{{ counter.count }}</span>
+          </button>
+        }
+      </div>
+      @if (showQueuedToggle()) {
+        <button matButton type="button" class="queued-toggle"
+                [class.queued-toggle--on]="hideQueued()"
+                [attr.aria-pressed]="hideQueued()"
+                [matTooltip]="i18n.t(hideQueued() ? 'list.queuedHiddenHint' : 'list.queuedHint')"
+                (click)="hideQueuedChange.emit(!hideQueued())">
+          <mat-icon aria-hidden="true">{{ hideQueued() ? 'visibility' : 'visibility_off' }}</mat-icon>
+          {{ i18n.t(hideQueued() ? 'list.showQueued' : 'list.hideQueued', { count: counts()?.queued ?? 0 }) }}
+        </button>
+      }
+    </div>
+  }
 
   @if (totalElements() > 0 || filtering()) {
     <app-fanfic-filters />

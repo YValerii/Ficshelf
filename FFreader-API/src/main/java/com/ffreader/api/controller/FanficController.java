@@ -60,7 +60,8 @@ public class FanficController {
 
     /** What the list can be sorted by; anything else would fail deep inside the query. */
     private static final Set<String> SORTABLE = Set.of(
-            "createdAt", "title", "words", "favs", "follows", "reviews", "publishedAt", "siteUpdatedAt", "chaptersCount");
+            "createdAt", "title", "words", "favs", "follows", "reviews", "publishedAt", "siteUpdatedAt", "chaptersCount",
+            "myRating");
 
     /**
      * Paginated list of the library, newest first, narrowed down by the optional filters: search
@@ -81,16 +82,47 @@ public class FanficController {
         return PageResponse.from(mapper.toResponses(fanficService.list(filter, safe)));
     }
 
-    /** The values the library's stories have for each filter, with counts. */
+    /**
+     * The values the library's stories have for each filter, with counts. Takes the same filters as the
+     * list: each menu then offers only what the rest of the filter allows.
+     */
     @GetMapping("/facets")
-    public FanficFacetsResponse facets() {
-        return fanficService.facets();
+    public FanficFacetsResponse facets(FanficFilter filter) {
+        return fanficService.facets(filter);
     }
 
     /** Convenience endpoint to poll a single fanfic's parsing status. */
     @GetMapping("/{id}")
     public FanficResponse get(@PathVariable UUID id) {
         return mapper.toResponse(fanficService.get(id));
+    }
+
+    /** Marks the story as a favorite. */
+    @PutMapping("/{id}/favorite")
+    public FanficResponse addFavorite(@PathVariable UUID id) {
+        return mapper.toResponse(fanficService.setFavorite(id, true));
+    }
+
+    /** Takes the story off the favorites. */
+    @DeleteMapping("/{id}/favorite")
+    public FanficResponse removeFavorite(@PathVariable UUID id) {
+        return mapper.toResponse(fanficService.setFavorite(id, false));
+    }
+
+    /** The reader's own score: {@code { "rating": 7 }}, 1 to 10. */
+    public record MyRatingRequest(@jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(10) int rating) {
+    }
+
+    /** Sets the reader's own score for the story. */
+    @PutMapping("/{id}/rating")
+    public FanficResponse rate(@PathVariable UUID id, @Valid @RequestBody MyRatingRequest request) {
+        return mapper.toResponse(fanficService.setMyRating(id, request.rating()));
+    }
+
+    /** Clears the reader's own score. */
+    @DeleteMapping("/{id}/rating")
+    public FanficResponse clearRating(@PathVariable UUID id) {
+        return mapper.toResponse(fanficService.setMyRating(id, 0));
     }
 
     /** Loads only the chapters that are missing, such as ones published since, and rebuilds the PDF. */

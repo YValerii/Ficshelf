@@ -55,6 +55,13 @@ export const uk: Messages = {
   'filters.sort.title': 'Назва А–Я',
   'filters.sort.words': 'Найдовші',
   'filters.sort.favs': 'Найпопулярніші',
+  'filters.sort.myRating': 'Моя оцінка',
+  'filters.crossover': 'Кросовери',
+  'filters.crossoverOnly': 'Лише кросовери',
+  'filters.noCrossover': 'Без кросоверів',
+  'filters.myRating': 'Моя оцінка',
+  'filters.myRatingAtLeast': 'Від {rating}',
+  'filters.myRatingChip': 'Моя оцінка від {rating}',
   'filters.filterIn': 'Фільтр: {name}',
   'filters.noOptions': 'У бібліотеці ще нічого немає',
   'filters.remove': 'Прибрати фільтр: {value}',
@@ -353,20 +360,42 @@ export const uk: Messages = {
     other: 'Перейти до сторінки, з {count}'
   },
   'list.ofPages': { one: 'з {count}', few: 'з {count}', many: 'з {count}', other: 'з {count}' },
-  'list.hideNotLoaded': {
-    one: 'Сховати {count} незавантажену',
-    few: 'Сховати {count} незавантажені',
-    many: 'Сховати {count} незавантажених',
-    other: 'Сховати {count} незавантажених'
+  'list.hideQueued': {
+    one: 'Сховати {count} в черзі',
+    few: 'Сховати {count} в черзі',
+    many: 'Сховати {count} в черзі',
+    other: 'Сховати {count} в черзі'
   },
-  'list.showNotLoaded': {
-    one: 'Показати {count} незавантажену',
-    few: 'Показати {count} незавантажені',
-    many: 'Показати {count} незавантажених',
-    other: 'Показати {count} незавантажених'
+  'list.showQueued': {
+    one: 'Показати {count} в черзі',
+    few: 'Показати {count} в черзі',
+    many: 'Показати {count} в черзі',
+    other: 'Показати {count} в черзі'
   },
-  'list.notLoadedHint': 'Не показувати історії в черзі, ті, що ще вперше завантажуються, і ті, що не завантажились',
-  'list.notLoadedHiddenHint': 'Історії в черзі, ті, що ще вперше завантажуються, і ті, що не завантажились, приховано',
+  'list.queuedHint': 'Не показувати історії, що чекають у черзі. Ті, що завантажуються зараз, залишаться.',
+  'list.queuedHiddenHint': 'Історії, що чекають у черзі, приховано',
+
+  // Лічильники над списком
+  'counts.label': 'Історії за станом',
+  'counts.queued': 'У черзі',
+  'counts.loading': 'Завантажуються',
+  'counts.loaded': 'Готові',
+  'counts.failed': 'З помилкою',
+  'counts.favorites': 'Улюблені',
+  'counts.showOnly': 'Показати лише ці історії',
+  'counts.showAll': 'Знову показати всі історії',
+
+  // Улюблені
+  'card.favoriteAdd': 'Додати до улюблених',
+  'card.favoriteRemove': 'Прибрати з улюблених',
+  'card.crossover': 'Кросовер',
+  'card.contentRating': 'Рейтинг {rating} на сайті. Показати історії з рейтингом {rating}',
+  'card.rate': 'Оцінити історію',
+  'card.myRating': 'Моя оцінка: {rating} з 10. Змінити',
+  'card.rateValue': '{rating} з 10',
+  'card.rateLow': 'Не моє',
+  'card.rateHigh': 'Дуже сподобалась',
+  'card.clearRating': 'Прибрати оцінку',
 
   // Навігація
   'nav.library': 'Бібліотека',

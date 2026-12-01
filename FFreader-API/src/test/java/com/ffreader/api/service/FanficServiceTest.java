@@ -4,6 +4,7 @@ import com.ffreader.api.domain.Chapter;
 import com.ffreader.api.domain.Fanfic;
 import com.ffreader.api.domain.FanficStatus;
 import com.ffreader.api.dto.CreateFanficRequest;
+import com.ffreader.api.dto.FanficFacetsResponse;
 import com.ffreader.api.exception.FanficBusyException;
 import com.ffreader.api.exception.FanficNotFoundException;
 import com.ffreader.api.exception.FanficScrapeException;
@@ -448,10 +449,88 @@ class FanficServiceTest {
         Fanfic loaded = story(FanficStatus.PARSED, "a.pdf");
         Fanfic updating = story(FanficStatus.PARSING, "b.pdf");
         when(fanficRepository.findAll()).thenReturn(java.util.List.of(queued, failed, loaded, updating));
+        when(fanficRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class)))
+                .thenReturn(java.util.List.of(queued, failed, loaded, updating));
 
-        assertThat(service.facets().notLoaded()).isEqualTo(2);
+        FanficFacetsResponse facets = service.facets();
+        assertThat(facets.notLoaded()).isEqualTo(2);
+        assertThat(facets.counts()).isEqualTo(new FanficFacetsResponse.Counts(4, 1, 1, 1, 1, 0));
+        assertThat(FanficFilter.isQueued(queued)).isTrue();
+        assertThat(FanficFilter.isQueued(updating)).isFalse();
         assertThat(FanficFilter.isLoaded(updating)).isTrue();
         assertThat(FanficFilter.isLoaded(queued)).isFalse();
+    }
+
+    @Test
+    void settingTheFavoriteOfAMissingStoryFails() {
+        UUID id = UUID.randomUUID();
+        when(fanficRepository.setFavorite(id, true)).thenReturn(0);
+
+        assertThatThrownBy(() -> service.setFavorite(id, true)).isInstanceOf(FanficNotFoundException.class);
+    }
+
+    @Test
+    void eachFacetCountsTheStoriesTheRestOfTheFilterAllows() {
+        Fanfic naruto = story(FanficStatus.PARSED, "a.pdf");
+        naruto.setFandom("Naruto");
+        naruto.setCharacters("Naruto U., Hinata H.");
+        naruto.setMyRating(9);
+        Fanfic crossover = story(FanficStatus.PARSED, "b.pdf");
+        crossover.setFandom("Naruto + Harry Potter");
+        crossover.setCharacters("Naruto U., Harry P.");
+        Fanfic potter = story(FanficStatus.PARSED, "c.pdf");
+        potter.setFandom("Harry Potter");
+        potter.setCharacters("Harry P., Daphne G.");
+        FanficFilter narutoOnly = new FanficFilter(null, null, List.of("Naruto"), null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null);
+        // Every query but the fandom menu's is narrowed to Naruto.
+        when(fanficRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class)))
+                .thenReturn(List.of(naruto, crossover))
+                .thenReturn(List.of(naruto, crossover, potter));
+        when(fanficRepository.findAll()).thenReturn(List.of(naruto, crossover, potter));
+
+        FanficFacetsResponse facets = service.facets(narutoOnly);
+
+        // The first query is the one without the category; the fandom menu's comes second.
+        assertThat(facets.fandoms()).extracting(FanficFacetsResponse.Facet::value)
+                .containsExactlyInAnyOrder("Naruto", "Harry Potter");
+        assertThat(facets.fandoms()).filteredOn(f -> f.value().equals("Naruto"))
+                .extracting(FanficFacetsResponse.Facet::count).containsExactly(2L);
+        assertThat(facets.characters()).extracting(FanficFacetsResponse.Facet::value)
+                .containsExactlyInAnyOrder("Naruto U.", "Hinata H.", "Harry P.");
+        assertThat(facets.myRatings()).containsExactly(new FanficFacetsResponse.Facet("9", 1));
+        assertThat(facets.crossover()).isEqualTo(new FanficFacetsResponse.Crossover(1, 1));
+        assertThat(facets.counts().total()).isEqualTo(3);
+    }
+
+    @Test
+    void crossoversSplitIntoTheirFandoms() {
+        assertThat(FanficFilter.fandoms("Naruto + Harry Potter")).containsExactly("Naruto", "Harry Potter");
+        assertThat(FanficFilter.fandoms("Harry Potter")).containsExactly("Harry Potter");
+        assertThat(FanficFilter.fandoms(null)).isEmpty();
+        assertThat(FanficFilter.isCrossover("Naruto + Harry Potter")).isTrue();
+        assertThat(FanficFilter.isCrossover("Harry Potter")).isFalse();
+    }
+
+    @Test
+    void aFilterWithoutOneMenuKeepsTheOthers() {
+        FanficFilter filter = new FanficFilter("q", List.of("Books"), List.of("Naruto"), null, List.of("T"), null,
+                List.of("Hinata H."), "Naruto", true, null, null, null, null, null, null, null, false, 7);
+
+        FanficFilter withoutFandom = filter.without(FanficFilter.Facet.FANDOM);
+        assertThat(withoutFandom.fandom()).isNull();
+        assertThat(withoutFandom.character()).containsExactly("Hinata H.");
+        assertThat(withoutFandom.minMyRating()).isEqualTo(7);
+        FanficFilter withoutPairing = filter.without(FanficFilter.Facet.PAIRING);
+        assertThat(withoutPairing.pairing()).isNull();
+        assertThat(withoutPairing.hasPairing()).isNull();
+        assertThat(filter.without(FanficFilter.Facet.CROSSOVER).crossover()).isNull();
+        assertThat(filter.without(FanficFilter.Facet.MY_RATING).minMyRating()).isNull();
+    }
+
+    @Test
+    void aRatingOutsideZeroToTenIsRefused() {
+        assertThatThrownBy(() -> service.setMyRating(UUID.randomUUID(), 11)).isInstanceOf(IllegalArgumentException.class);
     }
 
     private static Fanfic story(FanficStatus status, String pdfPath) {

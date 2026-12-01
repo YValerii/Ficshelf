@@ -69,6 +69,21 @@
         {{ i18n.t('filters.completion') }}
         <mat-icon class="pill__arrow" aria-hidden="true">arrow_drop_down</mat-icon>
       </button>
+
+      <button type="button" class="pill" [class.pill--on]="f.crossover != null" [matMenuTriggerFor]="crossoverMenu">
+        <mat-icon aria-hidden="true">join_inner</mat-icon>
+        {{ i18n.t('filters.crossover') }}
+        <mat-icon class="pill__arrow" aria-hidden="true">arrow_drop_down</mat-icon>
+      </button>
+
+      <button type="button" class="pill" [class.pill--on]="!!f.minMyRating" [matMenuTriggerFor]="myRatingMenu">
+        <mat-icon aria-hidden="true">thumbs_up_down</mat-icon>
+        {{ i18n.t('filters.myRating') }}
+        @if (f.minMyRating) {
+          <span class="pill__count">{{ f.minMyRating }}+</span>
+        }
+        <mat-icon class="pill__arrow" aria-hidden="true">arrow_drop_down</mat-icon>
+      </button>
     </div>
   }
 
@@ -156,6 +171,38 @@
     <mat-icon aria-hidden="true">{{ f.completed === false ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
     <span>{{ i18n.t('filters.inProgress') }}</span>
   </button>
+</mat-menu>
+
+<mat-menu #crossoverMenu="matMenu">
+  <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.crossover === true"
+          (click)="setCrossover(f.crossover === true ? null : true)">
+    <mat-icon aria-hidden="true">{{ f.crossover === true ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+    <span class="option">
+      <span class="option__value">{{ i18n.t('filters.crossoverOnly') }}</span>
+      <span class="option__count">{{ crossover().crossovers }}</span>
+    </span>
+  </button>
+  <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.crossover === false"
+          (click)="setCrossover(f.crossover === false ? null : false)">
+    <mat-icon aria-hidden="true">{{ f.crossover === false ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+    <span class="option">
+      <span class="option__value">{{ i18n.t('filters.noCrossover') }}</span>
+      <span class="option__count">{{ crossover().single }}</span>
+    </span>
+  </button>
+</mat-menu>
+
+<mat-menu #myRatingMenu="matMenu" class="filter-menu">
+  @for (score of scores; track score) {
+    <button mat-menu-item type="button" role="menuitemradio" [attr.aria-checked]="f.minMyRating === score"
+            (click)="setMinMyRating(f.minMyRating === score ? null : score)">
+      <mat-icon aria-hidden="true">{{ f.minMyRating === score ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+      <span class="option">
+        <span class="option__value">{{ i18n.t('filters.myRatingAtLeast', { rating: score }) }}</span>
+        <span class="option__count">{{ scoreCounts().get(score) ?? 0 }}</span>
+      </span>
+    </button>
+  }
 </mat-menu>
 
 <mat-menu #sortMenu="matMenu" xPosition="before">

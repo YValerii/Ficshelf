@@ -33,4 +33,16 @@ public interface FanficRepository extends JpaRepository<Fanfic, UUID>, JpaSpecif
     @Transactional
     @Query("update Fanfic f set f.defaultsPending = false where f.id = :id and f.defaultsPending = true")
     int claimDefaults(@Param("id") UUID id);
+
+    /** Marks a story as a favorite, or not; says whether the story exists. */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("update Fanfic f set f.favorite = :favorite where f.id = :id")
+    int setFavorite(@Param("id") UUID id, @Param("favorite") boolean favorite);
+
+    /** Sets the reader's own score, 0 to clear it; says whether the story exists. */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("update Fanfic f set f.myRating = :rating where f.id = :id")
+    int setMyRating(@Param("id") UUID id, @Param("rating") int rating);
 }

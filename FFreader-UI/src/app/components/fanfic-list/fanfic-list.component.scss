@@ -86,14 +86,120 @@
   }
 }
 
-.not-loaded-toggle {
+// ---- counters ---------------------------------------------------------
+
+.counters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.counters__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+// A filter chip: pressed narrows the list to the stories it counts.
+.counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: var(--mat-sys-corner-small);
+  background: transparent;
+  color: var(--mat-sys-on-surface-variant);
+  font: var(--mat-sys-label-large);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+
+  &:hover {
+    background: var(--mat-sys-surface-container-high);
+    color: var(--mat-sys-on-surface);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 2px;
+  }
+
+  .mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+  }
+}
+
+.counter__count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--mat-sys-corner-full);
+  background: var(--mat-sys-surface-container-highest);
+  color: var(--mat-sys-on-surface);
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-align: center;
+}
+
+.counter--loading .mat-icon {
+  color: var(--mat-sys-primary);
+}
+
+.counter--loaded .mat-icon {
+  color: var(--app-on-success-container);
+}
+
+.counter--failed .mat-icon {
+  color: var(--mat-sys-error);
+}
+
+.counter--favorites .mat-icon {
+  color: var(--app-on-warning-container);
+}
+
+.counter--on {
+  border-color: transparent;
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
+
+  &:hover {
+    background: color-mix(in srgb, var(--mat-sys-on-secondary-container) 8%, var(--mat-sys-secondary-container));
+  }
+
+  .mat-icon {
+    color: inherit;
+  }
+}
+
+.queued-toggle {
+  margin-left: auto;
   font-size: 13px;
   color: var(--mat-sys-on-surface-variant);
 }
 
-.not-loaded-toggle--on {
+.queued-toggle--on {
   background: var(--mat-sys-secondary-container);
   color: var(--mat-sys-on-secondary-container);
+}
+
+.spin {
+  animation: spin 1.4s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
 }
 
 .message {

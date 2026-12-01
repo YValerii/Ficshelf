@@ -165,7 +165,9 @@ class FanficControllerTest {
                         .param("minWords", "10000")
                         .param("completed", "true")
                         .param("status", "PARSED")
-                        .param("loaded", "false"))
+                        .param("loaded", "false")
+                        .param("queued", "false")
+                        .param("favorite", "true"))
                 .andExpect(status().isOk());
 
         ArgumentCaptor<FanficFilter> filter = ArgumentCaptor.forClass(FanficFilter.class);
@@ -179,6 +181,58 @@ class FanficControllerTest {
         assertThat(filter.getValue().completed()).isTrue();
         assertThat(filter.getValue().status()).containsExactly(FanficStatus.PARSED);
         assertThat(filter.getValue().loaded()).isFalse();
+        assertThat(filter.getValue().queued()).isFalse();
+        assertThat(filter.getValue().favorite()).isTrue();
+    }
+
+    @Test
+    void ratingIsSetAndCleared() throws Exception {
+        Fanfic story = fanfic(FanficStatus.PARSED);
+        when(fanficService.setMyRating(ID, 7)).thenReturn(story);
+        when(fanficService.setMyRating(ID, 0)).thenReturn(story);
+
+        mvc.perform(put("/api/fanfics/{id}/rating", ID).contentType("application/json").content("{\"rating\":7}"))
+                .andExpect(status().isOk());
+        mvc.perform(delete("/api/fanfics/{id}/rating", ID)).andExpect(status().isOk());
+
+        verify(fanficService).setMyRating(ID, 7);
+        verify(fanficService).setMyRating(ID, 0);
+    }
+
+    @Test
+    void ratingOutsideOneToTenIsRejected() throws Exception {
+        mvc.perform(put("/api/fanfics/{id}/rating", ID).contentType("application/json").content("{\"rating\":11}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/fanfics/{id}/rating", ID).contentType("application/json").content("{\"rating\":0}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void facetsTakeTheListFilters() throws Exception {
+        when(fanficService.facets(any())).thenReturn(null);
+
+        mvc.perform(get("/api/fanfics/facets").param("fandom", "Naruto").param("crossover", "false")
+                        .param("minMyRating", "8"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<FanficFilter> filter = ArgumentCaptor.forClass(FanficFilter.class);
+        verify(fanficService).facets(filter.capture());
+        assertThat(filter.getValue().fandom()).containsExactly("Naruto");
+        assertThat(filter.getValue().crossover()).isFalse();
+        assertThat(filter.getValue().minMyRating()).isEqualTo(8);
+    }
+
+    @Test
+    void favoriteIsSetAndCleared() throws Exception {
+        Fanfic story = fanfic(FanficStatus.PARSED);
+        when(fanficService.setFavorite(ID, true)).thenReturn(story);
+        when(fanficService.setFavorite(ID, false)).thenReturn(story);
+
+        mvc.perform(put("/api/fanfics/{id}/favorite", ID)).andExpect(status().isOk());
+        mvc.perform(delete("/api/fanfics/{id}/favorite", ID)).andExpect(status().isOk());
+
+        verify(fanficService).setFavorite(ID, true);
+        verify(fanficService).setFavorite(ID, false);
     }
 
     @Test

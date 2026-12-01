@@ -21,6 +21,8 @@ import java.util.UUID;
  * @param newChaptersCount     chapters published since the story was loaded
  * @param missingChaptersCount chapters not loaded yet, whether new or failed before
  * @param checkingForUpdates   an update check is running right now
+ * @param favorite             the reader marked the story as a favorite
+ * @param myRating             the reader's own score, 1 to 10, or 0 when not rated
  */
 public record FanficResponse(
         UUID id,
@@ -55,6 +57,8 @@ public record FanficResponse(
         Instant lastCheckedAt,
         String updateCheckError,
         boolean checkingForUpdates,
+        boolean favorite,
+        int myRating,
         List<TranslationResponse> translations,
         List<AudiobookResponse> audiobooks,
         List<ReadingPositionResponse> readingPositions
@@ -111,6 +115,8 @@ public record FanficResponse(
                 f.getLastCheckedAt(),
                 f.getUpdateCheckError(),
                 checkingForUpdates,
+                f.isFavorite(),
+                f.getMyRating(),
                 translations.stream().map(t -> TranslationResponse.from(t, f.getLoadedChaptersCount())).toList(),
                 audiobooks.stream().map(a -> AudiobookResponse.from(a, a.textChapters(loaded, translations))).toList(),
                 readingPositions.stream().map(ReadingPositionResponse::from).toList()
